@@ -236,3 +236,16 @@ Node must use the native binding.
 - [ ] G2: single-file `.rl` persistence round-trip (needs native lib)
 - [ ] Does `Database`/`Connection` expose `close()`? Not found in the `index.d.ts` grep — confirm
 - [ ] Exact shape of the bundled MCP server's tools — does it expose raw Cypher only?
+
+## Cypher dialect notes (measured)
+
+| Construct | Status | Evidence |
+|---|---|---|
+| `CREATE INDEX IF NOT EXISTS FOR (n:L) ON (n.p)` | ✅ supported | tested 2026-11-25 |
+| bare `CREATE INDEX` re-run | ❌ `OperationalError: semantic error: IndexAlreadyExists` | hit during multi-file load |
+| `coalesce(r.loc, f.loc)` in `SET` | ✅ works | `ingest/load.py` |
+| `-[:CALLS*1..N]->` and `-[:CALLS*]->` | ✅ works | `phase0/smoke.py` G3/G3b |
+| `UNWIND $rows AS r` batched writes | ✅ works, 10k/stmt | `ingest/load.py` |
+| `MERGE (a)-[e:T]->(b) SET e += r.props` | ✅ supported | tested 2026-11-25 |
+| relationship properties read back with types intact | ✅ str/float preserved | tested 2026-11-25 |
+

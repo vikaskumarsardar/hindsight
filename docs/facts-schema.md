@@ -42,7 +42,7 @@ Everything here is **measured**. No field is ever filled by a model — see rule
     { "type": "COVERS",     "from": "test:src/router.test.ts#matches wildcards",
                             "to":   "sym:src/router.ts#matchRoute" },
     { "type": "TOUCHED",    "from": "commit:9f2a1c7",
-                            "to":   "sym:src/router.ts#matchRoute" }
+                            "to":   "file:src/router.ts" }
   ]
 }
 ```
@@ -73,5 +73,9 @@ together.
 - **Causal edges are not in this file.** `BROKE` / `FIXED_BY` are Phase 2 and carry a
   `confidence` property; they are produced separately so the measured and heuristic
   pipelines never get confused with one another.
+- **`TOUCHED` lands on a File, never a Symbol.** Git knows which files a commit
+  changed; symbol line numbers come from HEAD and have drifted for any older
+  commit. A Commit->Symbol edge would be a guess dressed as a measurement, so
+  symbol-level attribution is derived through the file at query time.
 - Unresolved call targets are **dropped, not guessed**. A missing edge is recoverable; a
   wrong one is not.

@@ -89,7 +89,7 @@ def check_causal_edges_labelled():
     offenders = []
     for f in source_files():
         text = open(f, encoding="utf-8", errors="replace").read()
-        if ("BROKE" in text or "FIXED_BY" in text) and "confidence" not in text:
+        if any(k in text for k in ("BROKE", "FIXED_BY", "FIXES")) and "confidence" not in text:
             offenders.append(rel(f))
     if offenders:
         failures.extend(f"{o} writes causal edges without a confidence property "
@@ -97,6 +97,43 @@ def check_causal_edges_labelled():
                         for o in offenders)
     elif any(True for _ in source_files()):
         notes.append("causal edges carry a confidence property (or none are written yet)")
+
+
+def check_edge_props_persisted():
+    """Emitting a confidence property is not the same as storing one.
+
+    load.py previously dropped edge properties entirely while coverage.py emitted them,
+    and a source-level grep could not see the difference. This checks the actual store.
+    """
+    import glob
+    stores = sorted(glob.glob(os.path.join(ROOT, "*.rl")))
+    if not stores:
+        notes.append("edge confidence in store: no .rl store present, skipped")
+        return
+    sys.path.insert(0, os.path.join(ROOT, "pylib"))
+    try:
+        import relate
+    except ImportError:
+        notes.append("edge confidence in store: relate not importable, skipped")
+        return
+    for st in stores:
+        try:
+            conn = relate.connect(st, read_only=True)
+            total = conn.execute(
+                "MATCH ()-[e]->() WHERE type(e) IN ['COVERS','FIXES','BROKE','FIXED_BY'] "
+                "RETURN count(e) AS n").single()["n"]
+            labelled = conn.execute(
+                "MATCH ()-[e]->() WHERE type(e) IN ['COVERS','FIXES','BROKE','FIXED_BY'] "
+                "AND e.confidence IS NOT NULL RETURN count(e) AS n").single()["n"]
+            conn.close()
+        except Exception as exc:
+            notes.append(f"edge confidence in {os.path.basename(st)}: unreadable ({type(exc).__name__})")
+            continue
+        if int(total) and int(labelled) < int(total):
+            failures.append(f"{os.path.basename(st)}: {int(total) - int(labelled)} of {int(total)} "
+                            f"evidence edges stored without a confidence property")
+        elif int(total):
+            notes.append(f"edge confidence in {os.path.basename(st)}: {int(labelled)}/{int(total)} labelled")
 
 
 def check_smoke_tests():
@@ -128,6 +165,7 @@ def main():
     check_api_citations()
     check_no_llm_in_ingest()
     check_causal_edges_labelled()
+    check_edge_props_persisted()
     check_smoke_tests()
 
     for n in notes:

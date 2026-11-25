@@ -13,7 +13,8 @@ import relate
 BATCH = 10000
 
 NODE_CYPHER = {
-    "File":   "UNWIND $rows AS r MERGE (f:File {id: r.id}) SET f.path = r.path, f.loc = r.loc",
+    "File":   ("UNWIND $rows AS r MERGE (f:File {id: r.id}) "
+           "SET f.path = r.path, f.loc = coalesce(r.loc, f.loc)"),
     "Symbol": ("UNWIND $rows AS r MERGE (s:Symbol {id: r.id}) "
                "SET s.name = r.name, s.file = r.file, s.line = r.line, "
                "s.exported = r.exported, s.kindOf = r.kindOf"),
@@ -30,7 +31,8 @@ EDGE_SPEC = {
     "DEFINED_IN": ("Symbol", "File"),
     "IMPORTS":    ("File",   "File"),
     "COVERS":     ("Test",   "Symbol"),
-    "TOUCHED":    ("Commit", "Symbol"),
+    "TOUCHED":    ("Commit", "File"),
+    "FIXES":      ("Commit", "Commit"),
 }
 
 
@@ -63,12 +65,18 @@ def load(facts_path, store):
 
     conn = relate.connect(store)
     for label in ("File", "Symbol", "Test", "Commit"):
-        conn.execute(f"CREATE INDEX FOR (n:{label}) ON (n.id)")
+        # IF NOT EXISTS keeps the loader re-runnable: several fact files load into
+        # one store, and a bare CREATE INDEX throws IndexAlreadyExists on the second.
+        conn.execute(f"CREATE INDEX IF NOT EXISTS FOR (n:{label}) ON (n.id)")
 
     t0 = time.time()
     written = {}
     for kind, cypher in NODE_CYPHER.items():
         rows = [dict(n["props"], id=n["id"]) for n in facts["nodes"] if n["kind"] == kind]
+        for r in rows:                      # absent optional fields must bind as NULL
+            for opt in ("loc", "line", "exported", "kindOf", "name", "file", "sha",
+                        "ts", "subject", "conventional", "isRevert", "confidence"):
+                r.setdefault(opt, None)
         if not rows:
             continue
         for b in batches(rows):
@@ -78,11 +86,17 @@ def load(facts_path, store):
 
     t0 = time.time()
     for etype, (lfrom, lto) in EDGE_SPEC.items():
-        rows = [{"f": e["from"], "t": e["to"]} for e in facts["edges"] if e["type"] == etype]
-        if not rows:
+        selected = [e for e in facts["edges"] if e["type"] == etype]
+        if not selected:
             continue
+        # Edge properties carry the confidence distinction between measured and
+        # heuristic evidence. Dropping them would make the two indistinguishable in
+        # the store, which is the one thing the schema forbids.
+        has_props = any(e.get("props") for e in selected)
+        rows = [{"f": e["from"], "t": e["to"], "props": e.get("props") or {}}
+                for e in selected]
         cypher = (f"UNWIND $rows AS r MATCH (a:{lfrom} {{id: r.f}}), (b:{lto} {{id: r.t}}) "
-                  f"MERGE (a)-[:{etype}]->(b)")
+                  f"MERGE (a)-[e:{etype}]->(b)" + (" SET e += r.props" if has_props else ""))
         for b in batches(rows):
             conn.execute(cypher, {"rows": b})
         written[etype] = len(rows)

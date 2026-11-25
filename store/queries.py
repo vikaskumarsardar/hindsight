@@ -56,12 +56,28 @@ def tests_covering(conn, symbol_id, depth=4):
         {"id": symbol_id}).fetchall()
 
 
+def prior_breakages(conn, symbol_id, limit=10):
+    """Fix/suspect commit pairs touching the file this symbol lives in.
+
+    These edges are heuristic by construction -- git knows a commit said `fix:` and which
+    commit last touched the same file, not that one caused the other. The confidence
+    property rides along so a caller can never mistake this for a measured test failure.
+    """
+    return conn.execute(
+        "MATCH (s:Symbol {id: $id})-[:DEFINED_IN]->(f:File) "
+        "MATCH (fix:Commit)-[r:FIXES]->(suspect:Commit) WHERE r.file = f.path "
+        "RETURN fix.sha AS fixSha, fix.subject AS fixSubject, fix.ts AS fixTs, "
+        "suspect.sha AS suspectSha, suspect.subject AS suspectSubject, "
+        "r.gapDays AS gapDays, r.confidence AS confidence, r.basis AS basis "
+        f"ORDER BY fix.ts DESC LIMIT {int(limit)}", {"id": symbol_id}).fetchall()
+
+
 def summary(conn):
     out = {}
     for label in ("File", "Symbol", "Test", "Commit"):
         out[label] = conn.execute(
             f"MATCH (n:{label}) RETURN count(n) AS n").single()["n"]
-    for rel in ("CALLS", "DEFINED_IN", "IMPORTS", "COVERS", "TOUCHED"):
+    for rel in ("CALLS", "DEFINED_IN", "IMPORTS", "COVERS", "TOUCHED", "FIXES"):
         out[rel] = conn.execute(
             f"MATCH ()-[r:{rel}]->() RETURN count(r) AS n").single()["n"]
     return out
@@ -107,4 +123,12 @@ if __name__ == "__main__":
 
     tests = tests_covering(conn, target["id"])
     print(f"\n  tests reaching it: {len(tests)}" + ("  (no COVERS edges ingested yet)" if not tests else ""))
+
+    prior = prior_breakages(conn, target["id"])
+    print(f"\n  prior breakages in {target['file']}: {len(prior)}"
+          + ("  (no FIXES edges ingested yet)" if not prior else ""))
+    for r in prior[:5]:
+        print(f"      fix {r['fixSha']}  {str(r['fixSubject'])[:62]}")
+        print(f"        ^ suspect {r['suspectSha']}  {str(r['suspectSubject'])[:52]}")
+        print(f"          {r['gapDays']}d apart · {r['confidence']} · {r['basis']}")
     conn.close()
