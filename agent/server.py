@@ -5,8 +5,11 @@ does not want Cypher; it wants answers to the three questions that need a graph.
 tools are those questions, and nothing else.
 
 STORE LIFECYCLE. Relate enforces a single-writer lease (VERIFIED.md G8): a second
-*writable* open is refused. So this server opens read-only, which G8b proves works while
-an ingester holds the store for writing -- you can re-ingest without stopping the agent.
+*writable* open is refused. This server opens read-only, which works while an ingester
+holds the store -- but ONLY for a directory store. A single-file `.rl` returns
+"storage locked" to a read-only reader as well, which would make every tool call fail
+during `make graph`. Both modes were measured; see VERIFIED.md. Point HINDSIGHT_STORE at
+a directory store.
 
 That leaves write-back with nowhere to go, so `record_outcome` appends to a JSONL journal
 instead of writing to the graph. It is the simplest thing that respects the lease, it is
@@ -25,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mcp.server.mcpserver import MCPServer
 from store import queries
 
-STORE = os.environ.get("HINDSIGHT_STORE", "./hono.rl")
+STORE = os.environ.get("HINDSIGHT_STORE", "./hono-store")
 JOURNAL = os.environ.get("HINDSIGHT_JOURNAL", "./outcomes.jsonl")
 
 server = MCPServer(
@@ -51,9 +54,14 @@ def _resolve(conn, symbol, file_hint=None):
     if not hits:
         return None, {"error": f"no symbol named {symbol!r}",
                       "hint": "names are case-sensitive; pass file_hint to disambiguate"}
-    if len(hits) > 1 and not file_hint:
+    if len(hits) > 1:
+        # A hint that still matches several symbols is not a choice. Answering about
+        # hits[0] would be a confident wrong answer -- file_hint="src" used to return an
+        # unrelated arrow function from a test file.
         return None, {
-            "error": f"{len(hits)} symbols named {symbol!r}; pass file_hint to choose",
+            "error": f"{len(hits)} symbols named {symbol!r}"
+                     + (f" match file_hint {file_hint!r}" if file_hint else "")
+                     + "; pass a more specific file_hint",
             "candidates": [{"file": h["file"], "line": int(h["line"]), "kind": h["kindOf"]}
                            for h in hits[:10]],
         }

@@ -31,7 +31,7 @@ Everything here is **measured**. No field is ever filled by a model — see rule
 
     { "kind": "Commit", "id": "commit:9f2a1c7",
       "props": { "sha": "9f2a1c7", "ts": 1764091200, "subject": "fix(router): …",
-                 "conventional": "fix", "scope": "router", "isRevert": false } }
+                 "conventional": "fix", "isRevert": false } }
   ],
   "edges": [
     { "type": "CALLS",      "from": "sym:src/router.ts#matchRoute",
@@ -55,13 +55,15 @@ produces the same graph and `MERGE` stays idempotent:
 | Kind | ID format |
 |---|---|
 | File | `file:<repo-relative posix path>` |
-| Symbol | `sym:<file path>#<name>` |
-| Test | `test:<file path>#<test name>` |
+| Symbol | `sym:<file path>#<name>@<line>` |
+| Test | `test:<file path>#<test name>@<line>` |
 | Commit | `commit:<short sha>` |
 
-A symbol declared twice in one file (overloads, re-exports) collapses to one node. That is
-deliberate: the graph answers "what breaks if this changes", and both declarations break
-together.
+**The start line is part of a symbol's identity**, and it has to be. An earlier version
+keyed on `(file, name)` alone; on hono that merged 703 ids — one of them holding 179
+distinct declarations — and the surviving node inherited every discarded declaration's
+outgoing calls. Two classes in one file each defining `read()` would report each other's
+callers. Those are wrong edges, and a wrong edge is worse than a missing one.
 
 ## Rules
 

@@ -62,7 +62,6 @@ def mine(repo, limit=1500):
             "props": {
                 "sha": sha, "ts": int(ts), "subject": subject[:300],
                 "conventional": (m.group("type").lower() if m else ""),
-                "scope": (m.group("scope") or "") if m else "",
                 "isRevert": bool(REVERT.match(subject)) or (m is not None and m.group("type").lower() == "revert"),
             },
         })

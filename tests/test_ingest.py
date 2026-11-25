@@ -174,5 +174,53 @@ class FactsValidation(unittest.TestCase):
         self.assertEqual(out, rows)
 
 
+class ConfidenceIsStickyWhenMeasured(unittest.TestCase):
+    """An observation must never be overwritten by an inference.
+
+    The first attempt at this guard was a no-op: `SET e += map` followed by a CASE on
+    e.confidence reads the value += just wrote, because Cypher SET clauses execute in
+    order. This test exercises the real loader against a real store.
+    """
+
+    def setUp(self):
+        import tempfile, shutil
+        self.dir = tempfile.mkdtemp()
+        self.store = os.path.join(self.dir, "s")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def facts(self, confidence):
+        return {"version": 1, "source": {"repo": "t", "commit": "deadbee"},
+                "nodes": [{"kind": "Test", "id": "test:a#x", "props": {"name": "x", "file": "a"}},
+                          {"kind": "Symbol", "id": "sym:b#f",
+                           "props": {"name": "f", "file": "b", "line": 1}}],
+                "edges": [{"type": "COVERS", "from": "test:a#x", "to": "sym:b#f",
+                           "props": {"confidence": confidence}}]}
+
+    def stored_confidence(self):
+        import relate
+        conn = relate.connect(self.store, read_only=True)
+        try:
+            return conn.execute(
+                "MATCH ()-[e:COVERS]->() RETURN e.confidence AS c").single()["c"]
+        finally:
+            conn.close()
+
+    def test_static_load_does_not_downgrade_a_measured_edge(self):
+        for conf in ("measured", "static"):
+            path = os.path.join(self.dir, f"{conf}.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(self.facts(conf), fh)
+            load.load(path, self.store)
+        self.assertEqual(self.stored_confidence(), "measured")
+
+    def test_measured_load_does_upgrade_a_static_edge(self):
+        for conf in ("static", "measured"):
+            path = os.path.join(self.dir, f"{conf}.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(self.facts(conf), fh)
+            load.load(path, self.store)
+        self.assertEqual(self.stored_confidence(), "measured")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

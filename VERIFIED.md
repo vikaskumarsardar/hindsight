@@ -22,7 +22,8 @@ Verified: **2026-11-25** · Relate **1.2.0** · Node **v24.15.0** · Ubuntu 22.0
 | G7 | Bulk load + 4-hop timing | ✅ **PASS** — 4-hop in **3ms** | `phase0/smoke.py` |
 
 | G8 | Single-writer lease enforced | ✅ confirmed — `OperationalError` | `phase0/smoke.py` |
-| G8b | `read_only` reader while writer holds store | ✅ **PASS** | `phase0/smoke.py` |
+| G8b | `read_only` reader while writer holds **directory** store | ✅ **PASS** | `phase0/smoke.py` |
+| G8c | `read_only` reader while writer holds **single-file `.rl`** | ❌ **FAILS** — `OperationalError: storage locked` | measured 2026-11-25 |
 
 **ALL GATES PASS. Phase 0 complete.** G3 was the project's one fatal risk and it is dead.
 
@@ -39,9 +40,19 @@ That 3ms number belongs in the demo video.
 
 ### G8b resolves the MCP design question
 
-`read_only=True` readers work *while a writer holds the store*. So the Phase 3 MCP server
-opens read-only and reads live data with no lease fight. Only `record_outcome` write-back
-needs a separate path.
+`read_only=True` readers work *while a writer holds the store* — **for a directory store
+only**. A single-file `.rl` refuses read-only readers too (`storage locked`).
+
+G8b was originally tested against a directory store while the project shipped `.rl`, so
+the MCP server would have failed on every call during an ingest. The served store is now a
+directory. This is the difference between the two modes:
+
+| Store mode | Writer holds it, read-only reader opens |
+|---|---|
+| Directory (`./hono-store`) | ✅ works |
+| Single file (`./hono.rl`) | ❌ `OperationalError: storage locked` |
+
+Single-file stores remain fine for a graph nothing reads concurrently.
 
 ---
 

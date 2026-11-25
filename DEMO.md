@@ -1,47 +1,51 @@
 # Demo script — 1:50
 
-Shot on the real [hono](https://github.com/honojs/hono) repository. Every number is
-reproducible with `make graph`.
+Shot on the real [hono](https://github.com/honojs/hono) repository. Every number below is
+reproducible from a clean checkout with `make setup && make target && make graph`.
 
 ---
 
 **0:00–0:18 — the problem**
 
 > "You're about to change a function. Your agent greps for its name, finds the obvious
-> callers, and tells you it's safe. It isn't — because the thing that actually breaks is
-> four calls away, and nothing in the file you're editing mentions it."
+> callers, and says it looks safe. It isn't — because the thing that actually breaks is
+> four calls away, in a file that never mentions the function you touched."
 
-Screen: `src/context.ts`, cursor on `text` at line 700.
+Screen: `src/utils/url.ts`, cursor on `splitPath` at line 8 — eight lines that split a
+string on `/`.
 
 **0:18–0:35 — what it is**
 
 > "hindsight builds a graph of your repo — symbols, calls, tests, commits — inside Relate,
-> an embedded graph database. No server. One file. The agent queries it over MCP."
+> an embedded graph database. No server. It runs in your process, and your agent queries
+> it over MCP."
 
-Screen: `make graph` scrolling, ending on the summary:
-`9,898 nodes / 22,365 relationships`.
+Screen: tail of `make graph`, ending on `12,242 nodes / 26,031 relationships`.
 
-**0:35–1:00 — query 1: what breaks**
+**0:35–1:05 — query 1: what breaks**
 
 ```
-$ make query SYM=text FILE=src/context.ts
-blast radius of text  (src/context.ts:700)
-  8 production callers · 411 tests will exercise it · 69.8ms
+$ make query SYM=splitPath FILE=src/utils/url.ts
+
+blast radius of splitPath  (src/utils/url.ts:8)
+  13 production callers · 140 tests will exercise it · 60.7ms
   ...
-  4 hops — Hono    src/hono-base.ts:115
+  4 hops — defaultReplaceRequest   src/hono-base.ts:386
+           conditions              src/middleware/combine/index.ts:163
 ```
 
-> "Eight production callers. The deepest is `Hono` itself — the framework's main class —
-> four hops out. Grep cannot find that. Neither can embedding similarity. Seventy
-> milliseconds."
+> "Thirteen production callers. A string utility reaches the router, three middlewares,
+> and the framework core — four hops out. Sixty milliseconds. And separately: 140 tests
+> will exercise this change, which is what you actually want to run."
 
-**1:00–1:15 — query 2: what will catch it**
+**1:05–1:20 — query 2: which tests**
 
-> "411 tests reach this symbol, by name, without running anything."
+> "Eighty-three named tests reach it. By name, through the call graph, without running
+> anything."
 
-Screen: a few real test titles scrolling past.
+Screen: real test titles scrolling.
 
-**1:15–1:40 — query 3: has this broken before**
+**1:20–1:42 — query 3: has this broken before**
 
 ```
 fix 212c64f2  fix(context): revert PR #4707
@@ -50,22 +54,24 @@ fix 212c64f2  fix(context): revert PR #4707
 ```
 
 > "A performance change, reverted 3.8 days later. Mined from 1,500 commits. It's labelled
-> heuristic — git knows a commit said `fix:`, not that one caused the other. When hindsight
-> watches a test actually go red and then green, that edge is labelled `measured` instead.
-> The graph never blurs the two."
+> *heuristic* — git knows a commit said `fix:`, not that one caused the other. When
+> hindsight watches a test actually go red and then green, that edge is labelled
+> *measured*. The graph never blurs the two."
 
-**1:40–1:50 — the graph itself**
+**1:42–1:50 — trust**
 
-Screen: the store summary, `COVERS 4,848 · FIXES 624 · confidence labelled 5,472/5,472`.
+Screen: the store summary.
 
-> "Every edge comes from a deterministic tool. No language model ever guessed one."
+> "Every edge comes from a deterministic tool — the TypeScript checker, coverage, git. No
+> language model ever guessed one. Unresolvable calls are dropped, not invented. The
+> numbers here are a floor, not a guess."
 
 ---
 
 ## Recording notes
 
-- Record at 1280×720; terminal font large enough to read on a phone.
-- Pre-build the store. Do not record `make graph` running for 15 seconds — cut to its last
-  three lines.
-- The 4-hop `Hono` line is the moment of the video. Pause a beat on it.
-- Do not narrate the architecture. Judges can read the README.
+- 1280×720; terminal font large enough to read on a phone.
+- Pre-build the store. Cut to the last three lines of `make graph`, don't film 15 seconds
+  of scrolling.
+- The 4-hops beat is the moment of the video. Pause on it.
+- Don't narrate architecture. Judges can read the README.

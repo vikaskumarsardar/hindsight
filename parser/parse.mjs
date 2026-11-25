@@ -39,7 +39,11 @@ function testCallbackName(node) {
 
 const toPosix = (p) => p.split(sep).join(posix.sep);
 const fileId = (p) => `file:${toPosix(p)}`;
-const symId = (p, name) => `sym:${toPosix(p)}#${name}`;
+// The declaration's start line is part of its identity. Without it, two declarations
+// sharing a (file, name) merged into one node and the survivor inherited the other's
+// outgoing calls -- a wrong edge, which this project treats as worse than a missing one.
+// Measured on hono before the fix: 703 ids held more than one declaration, one of them 179.
+const symId = (p, name, line) => `sym:${toPosix(p)}#${name}@${line}`;
 
 /** Name a declaration the way a human would refer to it; null when it has no stable name. */
 function declName(node) {
@@ -198,7 +202,7 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
       for (const decl of sf.getDescendantsOfKind(kind)) {
         const name = declName(decl);
         if (!name) continue;                       // anonymous callbacks are not symbols
-        const id = symId(path, name);
+        const id = symId(path, name, decl.getStartLineNumber());
         addNode({
           kind: "Symbol", id,
           props: {
@@ -247,7 +251,7 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
         const targetName = declName(decl);
         if (!targetName) continue;
         const targetPath = rp(declFile);
-        const targetId = symId(targetPath, targetName);
+        const targetId = symId(targetPath, targetName, decl.getStartLineNumber());
         if (!nodes.has(targetId)) {
           addNode({
             kind: "Symbol", id: targetId,
@@ -261,7 +265,7 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
           addEdge("DEFINED_IN", targetId, fileId(targetPath));
         }
         stats.resolved++;
-        addEdge("CALLS", symId(path, caller.name), targetId);
+        addEdge("CALLS", symId(path, caller.name, caller.node.getStartLineNumber()), targetId);
       }
     }
   }

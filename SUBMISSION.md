@@ -24,9 +24,10 @@ commits — in Relate, and exposes three questions over MCP:
 3. **Has this broken before, and what fixed it?** Break/fix commit pairs mined from
    history.
 
-On hono: 9,898 nodes, 22,365 relationships, built in ~15 seconds. A four-hop blast radius
-returns in 70ms and surfaces `Hono` — the framework's main class — as affected by a change
-to `Context.text`, which no amount of grepping would reveal.
+On hono: 12,242 nodes, 26,031 relationships, built in ~15 seconds. The blast radius of
+`splitPath` — eight lines that split a string on `/` — returns in 61ms and reaches the
+router, three middlewares and the framework core four hops away, through files that never
+mention it.
 
 ## How we built it
 
@@ -42,15 +43,24 @@ difference, measured and documented rather than assumed.
 ## Challenges
 
 **Trust was the whole problem.** A graph is worth as much as its worst edge, and wrong
-edges look exactly like right ones. An independent review found that calls inside
-`it()` callbacks were being dropped — the callback is anonymous, so it had no named
-enclosing symbol — which meant "which tests cover this?" was answering with *fixtures*.
-`compose.test.ts` calls `compose` 34 times and the graph held zero edges for it. Fixing it
-took CALLS from 1,600 to 6,891.
+edges look exactly like right ones. Two independent reviews — run by agents that never saw
+the authoring rationale — found bugs that all produced confident, plausible, wrong answers:
 
-The same review found a coverage importer that read Istanbul statement *indices* as line
-numbers, stamping `confidence: "measured"` on code the report said never ran. We deleted
-it rather than patched it: code that can invent measured evidence is worse than no code.
+- Calls inside `it()` callbacks were dropped, because the callback is anonymous and had no
+  named enclosing symbol. "Which tests cover this?" was answering with *fixtures*.
+  `compose.test.ts` calls `compose` 34 times and the graph held zero edges for it.
+- Symbol identity was `(file, name)`, so two classes in one file each defining `read()`
+  merged into one node and the survivor inherited the other's callers. On hono that
+  silently merged 703 ids — one of them holding 179 declarations.
+- A coverage importer read Istanbul statement *indices* as line numbers, stamping
+  `measured` on code the report said never ran. We deleted it rather than patched it: code
+  that can invent measured evidence is worse than no code.
+
+The most instructive one: our headline demo was "`Context.text` affects the `Hono` class
+four hops away." After fixing symbol identity, that chain vanished — it only ever existed
+because a class property and a module-level constant with the same name had been merged.
+The demo number was an artifact of the bug. We found a real five-hop chain instead, and
+hand-verified it against the source.
 
 ## What we learned
 
@@ -59,11 +69,16 @@ Mined break/fix pairs are `heuristic`; a test watched going red then green is `m
 They are different edge types, and the loader refuses to downgrade an observation into an
 inference on reload.
 
+That guard was itself wrong on the first attempt — `SET e += props` followed by a `CASE`
+on the same property reads the value `+=` just wrote, because Cypher `SET` clauses execute
+in order. It looked correct and did nothing. It now has a regression test that loads a
+real store twice and asserts the result.
+
 ## What's next
 
 Per-test runtime coverage with real attribution; a WebAssembly build so the graph opens in
-a browser tab with no install; folding the agent's own `record_outcome` journal back in as
-measured evidence.
+a browser tab with no install; folding the agent's own `record_outcome` journal back into
+the graph as measured evidence.
 
 ## Built with
 

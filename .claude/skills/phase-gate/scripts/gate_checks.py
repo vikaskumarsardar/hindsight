@@ -12,7 +12,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 
 # Source the project writes. phase0/ is excluded: those smoke tests are the evidence
 # VERIFIED.md cites, so they are allowed to probe API surface nothing has cited yet.
-SOURCE_DIRS = ["parser", "ingest", "store", "mcp", "src"]
+SOURCE_DIRS = ["parser", "ingest", "store", "agent", "scripts"]
 CODE_EXT = (".py", ".mjs", ".js", ".ts", ".mts")
 
 # Distinctly-Relate API surface. Generic names (close, commit) are included because
@@ -106,7 +106,10 @@ def check_edge_props_persisted():
     and a source-level grep could not see the difference. This checks the actual store.
     """
     import glob
-    stores = sorted(glob.glob(os.path.join(ROOT, "*.rl")))
+    # Both store modes: single-file .rl and directory stores (the served store is a
+    # directory, because .rl refuses concurrent readers -- see VERIFIED.md G8c).
+    stores = sorted(glob.glob(os.path.join(ROOT, "*.rl"))
+                    + [d for d in glob.glob(os.path.join(ROOT, "*-store")) if os.path.isdir(d)])
     if not stores:
         notes.append("edge confidence in store: no .rl store present, skipped")
         return
@@ -158,7 +161,9 @@ def check_smoke_tests():
         if bad:
             failures.append(f"{label}: {len(bad)} failing — " + "; ".join(b[:80] for b in bad[:3]))
         else:
-            summary = next((ln for ln in out.splitlines() if "passed" in ln), "ran")
+            summary = next((ln for ln in out.splitlines()
+                            if "passed" in ln or ln.strip().startswith("OK")
+                            or ln.startswith("Ran ")), "ran")
             notes.append(f"{label}: {summary.strip('= ')}")
 
 

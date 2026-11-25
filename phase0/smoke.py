@@ -81,27 +81,49 @@ def g7():
 t("G7", "BULK LOAD + 4-HOP TIMING", g7)
 
 def g8():
+    """A second WRITABLE open must be refused -- that is the documented lease."""
     a = relate.connect(DIR)
     try:
         b = relate.connect(DIR)
         b.execute("MATCH (m:Marker) RETURN m").fetchall(); b.close()
-        return "second writable open ALLOWED"
-    except Exception as e:
-        return f"refused (single-writer lease): {type(e).__name__}"
+        raise AssertionError("second writable open was ALLOWED; lease not enforced")
+    except relate.OperationalError as e:
+        return f"refused as documented: {type(e).__name__}"
     finally:
         a.close()
 t("G8", "single-writer lease on second writable open", g8)
 
 def g8b():
+    """A read_only reader MUST work while a writer holds a DIRECTORY store.
+
+    This previously swallowed its own failure and printed PASS regardless, which is how
+    the single-file behaviour in G8c went unnoticed while the project shipped `.rl`.
+    """
     a = relate.connect(DIR)
     try:
         r = relate.connect(DIR, read_only=True)
         v = r.execute("MATCH (m:Marker) RETURN m.id AS id").single()["id"]; r.close()
-        return f"read_only reader OK while writer holds store, id={v}"
-    except Exception as e:
-        return f"read_only reader FAILED: {type(e).__name__}: {e}"
+        return f"directory store: reader OK while writer holds it, id={v}"
     finally:
         a.close()
-t("G8b", "read_only concurrent reader  [MCP DESIGN]", g8b)
+t("G8b", "read_only reader, DIRECTORY store  [MCP DESIGN]", g8b)
+
+def g8c():
+    """A single-file .rl refuses read-only readers too. Asserted so it cannot regress
+    silently into the served configuration."""
+    F = "./phase0/lockcheck.rl"
+    if os.path.isfile(F):
+        os.remove(F)
+    a = relate.connect(F)
+    a.execute("CREATE (:Y {v:1})"); a.commit(); a.flush()
+    try:
+        r = relate.connect(F, read_only=True); r.close()
+        raise AssertionError("single-file .rl now ALLOWS concurrent readers -- "
+                             "re-check whether the store must still be a directory")
+    except relate.OperationalError:
+        return "single-file .rl refuses readers (storage locked), as expected"
+    finally:
+        a.close()
+t("G8c", "single-file .rl refuses concurrent readers", g8c)
 
 print(f"\n=== {P} passed, {F} failed ===")

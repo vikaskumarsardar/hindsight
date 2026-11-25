@@ -19,27 +19,41 @@ Ask a vector store "what breaks if I change `Context.text`?" and it returns thin
 codebase:
 
 ```
-blast radius of text  (src/context.ts:700)
-  8 production callers · 411 tests will exercise it · 69.8ms
+$ make query SYM=splitPath FILE=src/utils/url.ts
 
-  1 hop  — notFoundHandler, errorHandler    src/hono-base.ts:33,37
-           blockError                       src/middleware/ip-restriction/index.ts:231
-           methodNotAllowed                 src/middleware/method-not-allowed/index.ts:64
-  2 hops — #handleError                     src/hono-base.ts:418
-           ipRestriction                    src/middleware/ip-restriction/index.ts:238
-  3 hops — #dispatch                        src/hono-base.ts:425
-  4 hops — Hono                             src/hono-base.ts:115
+blast radius of splitPath  (src/utils/url.ts:8)
+  13 production callers · 140 tests will exercise it · 60.7ms
+
+  1 hop — search              src/router/trie-router/node.ts:86
+          splitRoutingPath    src/utils/url.ts:16
+  2 hops — match              src/router/trie-router/router.ts:15
+           insert             src/router/trie-router/node.ts:28
+           basePath           src/helper/route/index.ts:107
+           getPathPrefixLength  src/utils/mount.ts:14
+  3 hops — add                src/router/trie-router/router.ts:9
+           methodNotAllowed   src/middleware/method-not-allowed/index.ts:64
+           except             src/middleware/combine/index.ts:174
+           createMountedRequest  src/utils/mount.ts:53
+  4 hops — defaultReplaceRequest  src/hono-base.ts:386
+           conditions         src/middleware/combine/index.ts:163
 ```
 
-`Hono` — the framework's main class — is affected, four hops away. Grep will not find it.
-Embedding similarity will not find it. A traversal finds it in 70 milliseconds, because
-the answer lives in how the code connects, not in how it reads.
+A string-splitting utility, and changing it reaches the router, three middlewares and
+`hono-base` — four calls away, through files that never mention `splitPath`. Grep will not
+find that. Embedding similarity will not find it. A traversal finds it in 61 milliseconds,
+because the answer lives in how the code connects, not in how it reads.
 
-Production callers and test callers are reported separately on purpose: the eight are what
-you have to think about, the 411 are what will catch you if you get it wrong.
+Production and test callers are counted separately on purpose: the 13 are what you have to
+think about, the 140 are what will catch you if you get it wrong.
 
-The whole graph of hono — 9,898 nodes, 22,365 relationships, 31k LOC of source and 1,500
-commits of history — builds in about 15 seconds and loads into the store in under one.
+The whole graph of hono — 12,242 nodes, 26,031 relationships, 31k LOC of source and 1,500
+commits of history — builds in about 15 seconds and loads in under one.
+
+**Read the caller count as a lower bound.** The parser resolves 30.7% of call sites to an
+internal definition; 24.9% go to dependencies, and 48.8% the TypeScript checker cannot
+resolve (dynamic dispatch, built-ins, type-only positions). Those are dropped rather than
+guessed, so the graph under-reports rather than inventing. `node parser/parse.mjs` prints
+the breakdown on every run.
 
 ## Trust: where every edge comes from
 
@@ -52,8 +66,9 @@ labelled as such.
 | `CALLS` | `ts-morph` symbol resolution — forward from each call site | measured |
 | `DEFINED_IN`, `IMPORTS` | TypeScript AST | measured |
 | `TOUCHED` | `git log --name-only` | measured |
-| `COVERS` | Istanbul/v8 coverage report | `confidence: "measured"` |
-| `COVERS` | test file's resolved call graph, when no coverage run is available | `confidence: "static"` |
+| `COVERS` | the test's own resolved call graph | `confidence: "static"` |
+| `BROKE` / `FIXED_BY` | a test observed going red, then green, by `scripts/watch.py` | `confidence: "measured"` |
+| `FIXES` | `fix:` commits paired with the commit that last touched the same file | `confidence: "heuristic"` |
 
 Two rules follow from this, and they are enforced, not aspirational:
 
@@ -62,39 +77,43 @@ Two rules follow from this, and they are enforced, not aspirational:
 - **`TOUCHED` lands on a File, never a Symbol.** Git knows which files a commit changed.
   Symbol line numbers come from HEAD and have drifted for any older commit, so a
   Commit→Symbol edge would be a guess dressed as a measurement.
+- **A symbol's identity includes its start line.** Two classes in one file can each define
+  `read()`; keying on `(file, name)` merged them and the survivor inherited the other's
+  callers. On hono that silently merged 703 ids, one of them holding 179 declarations.
+- **There is no runtime-coverage importer.** An earlier one read Istanbul statement
+  *indices* as line numbers and stamped `measured` on code that never ran. It was deleted
+  rather than patched. Every `COVERS` edge here is `static`, and says so.
 
-A `scripts/gate_checks.py` run fails the build if an edge is written without a confidence
+`make gate` fails the build if an evidence edge reaches the store without a confidence
 property, if any Relate API call is used that is not documented in `VERIFIED.md`, or if an
-LLM client is ever imported into the ingest path.
+LLM client is ever imported into the ingest path. It checks the store, not just the source
+text.
 
 ## Quickstart
 
 Requires Node 18+ and Python 3.9+.
 
 ```bash
-npm install
-pip install --target ./pylib relate-db
+make setup                 # npm + pip dependencies
+make target                # clone hono into .targets/ (the demo repo)
+make graph                 # parse, mine history, derive coverage, mine break/fix, load
 
-# 1. parse a TypeScript repo into facts
-node parser/parse.mjs /path/to/repo out-facts.json
-
-# 2. mine its git history
-python3 -I ingest/history.py /path/to/repo out-history.json 1500
-
-# 3. derive test coverage edges
-python3 -I ingest/coverage.py out-facts.json out-coverage.json
-
-# 4. load everything into one Relate store
-for f in out-facts.json out-history.json out-coverage.json; do
-  python3 -I ingest/load.py "$f" ./repo.rl
-done
-
-# 5. ask it something
-python3 -I store/queries.py ./repo.rl                      # store summary
-python3 -I store/queries.py ./repo.rl text src/context.ts  # blast radius
+make query SYM=splitPath FILE=src/utils/url.ts
+make test                  # unit tests
+make gate                  # the quality gate
 ```
 
-The store is a single `.rl` file. No server, nothing to deploy — Relate runs in-process.
+Against your own repository:
+
+```bash
+make graph REPO=/path/to/your/repo STORE=./myrepo-store
+make query SYM=yourSymbol STORE=./myrepo-store
+```
+
+No server, nothing to deploy — Relate runs in-process. **The store is a directory, not a
+single `.rl` file**, and that is deliberate: Relate allows concurrent read-only readers
+against a directory store but returns `storage locked` for a single file, so a `.rl` store
+would make every MCP call fail while an ingest is running.
 
 ## Use it from a coding agent
 
@@ -104,7 +123,7 @@ hindsight ships an MCP server. `.mcp.json` wires it into Claude Code; point
 | Tool | Answers |
 |---|---|
 | `blast_radius(symbol, file_hint?, depth?)` | what breaks if I change this |
-| `tests_covering(symbol, file_hint?)` | which tests exercise it |
+| `tests_covering(symbol, file_hint?)` | which named tests reach it |
 | `prior_breakages(symbol, file_hint?)` | has this broken before, and what fixed it |
 | `record_outcome(symbol, outcome, detail?)` | log what actually happened |
 | `graph_summary()` | what is in the store |
@@ -114,10 +133,12 @@ it wants the three questions that need a graph.
 
 **On the single-writer lease.** Relate refuses a second *writable* open, so the server
 holds the store read-only — which means you can re-ingest while the agent keeps running.
-`record_outcome` therefore appends to a JSONL journal rather than writing to the graph;
-it is crash-safe and folds in on the next ingest as `measured` evidence. Having the server
-own all writes would mean stopping your agent to re-parse the repo, which is backwards for
-a tool meant to run all day.
+This works only for a directory store; see above.
+
+`record_outcome` therefore appends to a JSONL journal rather than writing to the graph.
+It is crash-safe and append-only. *Folding that journal back into the graph as measured
+evidence is not implemented yet* — `scripts/watch.py` is the component that currently
+produces `measured` edges, by observing real test runs.
 
 ## Platform note
 

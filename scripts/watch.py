@@ -12,7 +12,7 @@ Usage:
   python3 -I scripts/watch.py                 # run, diff against last run, emit facts
   python3 -I scripts/watch.py --reset         # forget history and start a new baseline
 """
-import json, os, subprocess, sys, time, unittest
+import hashlib, json, os, subprocess, sys, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -20,10 +20,27 @@ STATE = os.path.join(ROOT, ".hindsight-watch.json")
 OUT = os.path.join(ROOT, "out-watch.json")
 
 
-def current_commit():
-    r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
-                       capture_output=True, text=True)
-    return r.stdout.strip() or "working-tree"
+def current_state():
+    """Identify what was actually tested, which is the working tree -- not HEAD.
+
+    Attributing results to HEAD alone produced a self-contradiction: breaking a file,
+    observing it, fixing it and observing again recorded the *same* commit as having both
+    broken and fixed the test, stamped "measured". Uncommitted work gets its own identity
+    so a break and its fix are distinguishable.
+
+    Returns (node_id, sha, label, dirty).
+    """
+    sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                         capture_output=True, text=True).stdout.strip() or "unknown"
+    diff = subprocess.run(["git", "diff", "HEAD"], cwd=ROOT,
+                          capture_output=True, text=True, errors="replace").stdout
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
+                            capture_output=True, text=True, errors="replace").stdout
+    if not (diff.strip() or status.strip()):
+        return f"commit:{sha}", sha, commit_subject(sha), False
+    tree = hashlib.sha1((diff + status).encode("utf-8", "replace")).hexdigest()[:8]
+    return (f"worktree:{sha}+{tree}", sha,
+            f"uncommitted work on {sha} (tree {tree})", True)
 
 
 def commit_subject(sha):
@@ -70,13 +87,18 @@ def load_state():
     return {"runs": [], "last": {}}
 
 
-def diff_to_facts(prev, now, sha):
+def diff_to_facts(prev, now, state):
     """green -> red is a break; red -> green is a fix. Anything else is not news."""
+    cid, sha, label, dirty = state
     nodes, edges = {}, []
-    cid = f"commit:{sha}"
-    nodes[cid] = {"kind": "Commit", "id": cid,
-                  "props": {"sha": sha, "ts": int(time.time()),
-                            "subject": commit_subject(sha), "conventional": "", "isRevert": False}}
+    # Only a real commit carries real metadata. For uncommitted work, leave ts and
+    # conventional unset rather than inventing them -- load.py coalesces, so a blank
+    # here can never overwrite the genuine values history.py recorded.
+    props = {"sha": sha, "subject": label}
+    if not dirty:
+        props["ts"] = int(subprocess.run(["git", "log", "-1", "--pretty=%ct", sha], cwd=ROOT,
+                                         capture_output=True, text=True).stdout.strip() or 0)
+    nodes[cid] = {"kind": "Commit", "id": cid, "props": props}
 
     for test_id, outcome in now.items():
         before = prev.get(test_id)
@@ -101,12 +123,13 @@ def main():
         print("watch: state reset")
 
     state = load_state()
-    sha = current_commit()
+    st = current_state()
+    cid, sha, label, dirty = st
     now = run_suite()
     passed = sum(1 for v in now.values() if v == "pass")
-    print(f"watch: {len(now)} tests at {sha} — {passed} pass, {len(now) - passed} fail")
+    print(f"watch: {len(now)} tests at {label} — {passed} pass, {len(now) - passed} fail")
 
-    nodes, edges = diff_to_facts(state.get("last", {}), now, sha)
+    nodes, edges = diff_to_facts(state.get("last", {}), now, st)
     if not state.get("last"):
         print("watch: baseline recorded (no previous run to compare against)")
     for e in edges:
@@ -132,7 +155,7 @@ def main():
             e for e in edges
             if (e["type"], e["from"], e["to"], e["props"].get("observedAt")) not in seen]
         json.dump({"version": 1,
-                   "source": {"repo": "hindsight", "commit": sha,
+                   "source": {"repo": "hindsight", "commit": sha, "dirty": dirty,
                               "generator": "scripts/watch.py@0.1.0"},
                    "nodes": list(merged_nodes.values()), "edges": merged_edges},
                   open(OUT, "w", encoding="utf-8"), indent=1)
@@ -141,7 +164,7 @@ def main():
         print("watch: no state changes to record")
 
     state["last"] = now
-    state["runs"] = (state.get("runs", []) + [{"sha": sha, "ts": int(time.time()),
+    state["runs"] = (state.get("runs", []) + [{"sha": cid, "ts": int(time.time()),
                                                "pass": passed, "fail": len(now) - passed}])[-50:]
     json.dump(state, open(STATE, "w", encoding="utf-8"), indent=1)
     return 0

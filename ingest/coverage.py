@@ -18,7 +18,11 @@ import json, os, sys
 
 TEST_RE = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx", ".test.mts")
 # Test callbacks are named "<fn> <title>" by the parser, e.g. `it renders a header`.
-TEST_FNS = ("it ", "test ", "describe ", "bench ", "suite ", "fit ", "xit ")
+# `describe`/`suite` are grouping blocks, not tests: counting them inflated the test
+# count by 264 of 2,538 on hono and merged a describe's COVERS set into an it's whenever
+# they shared a title. The parser still names them -- they are valid enclosing symbols --
+# they just are not Tests.
+TEST_FNS = ("it ", "test ", "bench ", "fit ", "xit ")
 
 
 def is_test_file(path):
@@ -50,7 +54,10 @@ def static_covers(facts):
             continue                      # only named test -> production edges count
 
         title = src["name"].split(" ", 1)[1] if " " in src["name"] else src["name"]
-        tid = f"test:{src['file']}#{title}"
+        # Carry the declaration line, as Symbol ids do: two tests in one file may share a
+        # title, and merging their COVERS sets would misattribute coverage.
+        line = src.get("line")
+        tid = f"test:{src['file']}#{title}" + (f"@{line}" if line is not None else "")
         if tid not in seen_tests:
             seen_tests.add(tid)
             test_nodes.append({"kind": "Test", "id": tid,

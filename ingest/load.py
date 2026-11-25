@@ -19,9 +19,13 @@ NODE_CYPHER = {
                "SET s.name = r.name, s.file = r.file, s.line = r.line, "
                "s.exported = r.exported, s.kindOf = r.kindOf"),
     "Test":   "UNWIND $rows AS r MERGE (t:Test {id: r.id}) SET t.name = r.name, t.file = r.file",
+    # coalesce on every optional field: a facts file that omits one must not blank a
+    # value another file already established.
     "Commit": ("UNWIND $rows AS r MERGE (c:Commit {id: r.id}) "
-               "SET c.sha = r.sha, c.ts = r.ts, c.subject = r.subject, "
-               "c.conventional = r.conventional, c.isRevert = r.isRevert"),
+               "SET c.sha = coalesce(r.sha, c.sha), c.ts = coalesce(r.ts, c.ts), "
+               "c.subject = coalesce(r.subject, c.subject), "
+               "c.conventional = coalesce(r.conventional, c.conventional), "
+               "c.isRevert = coalesce(r.isRevert, c.isRevert)"),
 }
 
 # Endpoint labels are pinned per edge type so MERGE cannot invent a node of the wrong
@@ -118,18 +122,23 @@ def _load(conn, facts, store, n_ids):
         # heuristic evidence. Dropping them would make the two indistinguishable in
         # the store, which is the one thing the schema forbids.
         has_props = any(e.get("props") for e in selected)
-        rows = [{"f": e["from"], "t": e["to"], "props": e.get("props") or {}}
-                for e in selected]
+        # confidence travels separately from the rest of the property map. `SET e += map`
+        # followed by a CASE on e.confidence does NOT guard anything: SET clauses execute
+        # in order, so the CASE reads what += just wrote. Excluding it from the map is the
+        # only way the guard can see the stored value.
+        rows = []
+        for e in selected:
+            props = dict(e.get("props") or {})
+            rows.append({"f": e["from"], "t": e["to"],
+                         "conf": props.pop("confidence", None), "props": props})
         cypher = f"UNWIND $rows AS r MATCH (a:{lfrom} {{id: r.f}}), (b:{lto} {{id: r.t}}) " \
                  f"MERGE (a)-[e:{etype}]->(b)"
         if has_props:
-            # MERGE matches on endpoints and type only, so a bare `SET e += r.props` on a
-            # second load would rewrite confidence -- downgrading an observed "measured"
-            # edge to "static", or worse, promoting a mined one to "measured". An
-            # observation must never be overwritten by an inference.
+            # An observation must never be overwritten by an inference: once an edge is
+            # "measured", a later static/heuristic load leaves it alone.
             cypher += (" SET e += r.props"
                        " SET e.confidence = CASE WHEN e.confidence = 'measured'"
-                       " THEN 'measured' ELSE r.props.confidence END")
+                       " THEN 'measured' ELSE coalesce(r.conf, e.confidence) END")
         created = 0
         for b in batches(rows):
             cur = conn.execute(cypher, {"rows": b})
@@ -149,7 +158,8 @@ def _load(conn, facts, store, n_ids):
     rels = conn.execute(
         "MATCH ()-[r]->() RETURN count(r) AS rels").single()["rels"]
 
-    print(f"loaded {facts['source']['repo']}@{facts['source']['commit']} -> {store}")
+    src = facts.get("source", {})
+    print(f"loaded {src.get('repo', '?')}@{src.get('commit', '?')} -> {store}")
     print(f"  input: {n_ids} unique node ids, {len(facts['edges'])} edges")
     print(f"  written: {json.dumps(written)}")
     print(f"  store now holds {nodes_fmt(counts)} nodes / {nodes_fmt(rels)} relationships")

@@ -30,7 +30,7 @@ def find_symbol(conn, name, file_hint=None):
     q = ("MATCH (s:Symbol) WHERE s.name = $name "
          + ("AND s.file CONTAINS $hint " if file_hint else "")
          + "RETURN s.id AS id, s.name AS name, s.file AS file, s.line AS line, "
-           "s.kindOf AS kindOf ORDER BY s.file LIMIT 25")
+           "s.kindOf AS kindOf ORDER BY s.file LIMIT 26")   # 26 so callers can say ">25"
     params = {"name": name}
     if file_hint:
         params["hint"] = file_hint
@@ -107,7 +107,7 @@ def summary(conn):
 
 
 if __name__ == "__main__":
-    store = sys.argv[1] if len(sys.argv) > 1 else "./hono.rl"
+    store = sys.argv[1] if len(sys.argv) > 1 else "./hono-store"
     name = sys.argv[2] if len(sys.argv) > 2 else None
     conn = open_store(store)
 
