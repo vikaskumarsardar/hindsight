@@ -81,7 +81,54 @@ repo `target/debug` and `target/release`. So a locally built `.so` pointed at by
 
 ---
 
-## Native API — `@relate/relate` (the production path)
+## Python API — `relate-db` 1.2.0 (**the production path**)
+
+Verified by introspection and by `phase0/smoke.py` (all 7 gates pass on this machine).
+Installed to `./pylib` via `pip install --target ./pylib relate-db`; scripts add it with
+`sys.path.insert(0, "pylib")` so `python3 -I` still works.
+
+```python
+import relate
+
+conn = relate.connect("./store.rl")          # :memory: | ./dir | ./file.rl
+cur  = conn.execute("MATCH (s:Symbol) RETURN s.name AS name", {"p": 1})
+rows = cur.fetchall()                        # list[Record], or .single() / .fetchone()
+conn.commit(); conn.flush(); conn.close()
+```
+
+**Module level**
+
+| Callable | Signature |
+|---|---|
+| `relate.connect` | `connect(database=":memory:", namespace="neo4j", read_only=False) -> Connection` |
+
+**`Connection`** (PEP 249): `execute(query, params=None) -> Cursor` ·
+`executemany(query, params_list) -> Cursor` · `cursor()` · `commit() -> Optional[str]` ·
+`rollback()` · `flush()` · `close()` · `set_namespace(name)` · `autocommit` · `closed`
+
+**`Cursor`** (PEP 249): `fetchall()` · `fetchone()` · `fetchmany(size=None)` ·
+`fetch(n)` · `single() -> Record` · `peek()` · `data()` · `keys()` · `columns` ·
+`description` · `rowcount` · `stats` · `consume() -> ResultSummary` · `graph() -> ResultGraph` · `close()`
+
+**`Database`** (raw native handle, below the PEP 249 layer): `execute(query, params=None)` ·
+`execute_arrow(query, params=None)` → Arrow IPC bytes · `begin_transaction()` ·
+`commit_transaction()` · `rollback_transaction()` · `flush()` · `close()` · `reset()` ·
+`node_count()` · `relationship_count()` · `labels()` · `relationship_types()` ·
+`namespace()` · `set_namespace(name)` · `supports_transactions()` · `transaction_active()`
+
+Signature: `Database(path=..., namespace=..., *, read_only=False)`
+
+**Errors** (PEP 249 hierarchy): `Error`, `DatabaseError`, `OperationalError`,
+`IntegrityError`, `ProgrammingError`, `DataError`, `InterfaceError`, `InternalError`,
+`NotSupportedError`, plus `RelateError`, `RelateNativeError`, `ResultNotSingleError`.
+A second writable open raises **`OperationalError`** (verified, G8).
+
+**Value types:** `Node`, `Relationship`, `Path`, `Point`, `Duration`, `Date`, `Record`,
+`QueryResult`, `ResultGraph`.
+
+---
+
+## Native API — `@relate/relate` (reference only — will not load here)
 
 Source: `node_modules/@relate/relate/index.d.ts` and `README.md`.
 
