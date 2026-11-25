@@ -1,0 +1,77 @@
+# facts.json — the parser/ingester contract
+
+One file, written by Node (`parser/`), read by Python (`ingest/`). It exists so each side
+stays independently runnable: the parser can be tested without a database, and the
+ingester can be tested without TypeScript.
+
+Everything here is **measured**. No field is ever filled by a model — see rule 3 in PLAN.md.
+
+## Shape
+
+```json
+{
+  "version": 1,
+  "source": {
+    "repo": "hono",
+    "path": "/abs/path/to/repo",
+    "commit": "9f2a1c…",
+    "generatedAt": "2026-11-25T18:04:00Z",
+    "generator": "parser/parse.mjs@0.1.0"
+  },
+  "nodes": [
+    { "kind": "File",   "id": "file:src/router.ts",
+      "props": { "path": "src/router.ts", "loc": 412 } },
+
+    { "kind": "Symbol", "id": "sym:src/router.ts#matchRoute",
+      "props": { "name": "matchRoute", "file": "src/router.ts",
+                 "line": 88, "exported": true, "kindOf": "function" } },
+
+    { "kind": "Test",   "id": "test:src/router.test.ts#matches wildcards",
+      "props": { "name": "matches wildcards", "file": "src/router.test.ts" } },
+
+    { "kind": "Commit", "id": "commit:9f2a1c7",
+      "props": { "sha": "9f2a1c7", "ts": 1764091200, "subject": "fix(router): …",
+                 "conventional": "fix", "scope": "router", "isRevert": false } }
+  ],
+  "edges": [
+    { "type": "CALLS",      "from": "sym:src/router.ts#matchRoute",
+                            "to":   "sym:src/trie.ts#insert" },
+    { "type": "DEFINED_IN", "from": "sym:src/router.ts#matchRoute",
+                            "to":   "file:src/router.ts" },
+    { "type": "IMPORTS",    "from": "file:src/router.ts", "to": "file:src/trie.ts" },
+    { "type": "COVERS",     "from": "test:src/router.test.ts#matches wildcards",
+                            "to":   "sym:src/router.ts#matchRoute" },
+    { "type": "TOUCHED",    "from": "commit:9f2a1c7",
+                            "to":   "sym:src/router.ts#matchRoute" }
+  ]
+}
+```
+
+## Identity
+
+IDs are deterministic and content-free, so re-running the parser on the same commit
+produces the same graph and `MERGE` stays idempotent:
+
+| Kind | ID format |
+|---|---|
+| File | `file:<repo-relative posix path>` |
+| Symbol | `sym:<file path>#<name>` |
+| Test | `test:<file path>#<test name>` |
+| Commit | `commit:<short sha>` |
+
+A symbol declared twice in one file (overloads, re-exports) collapses to one node. That is
+deliberate: the graph answers "what breaks if this changes", and both declarations break
+together.
+
+## Rules
+
+- **Every edge endpoint must exist in `nodes`.** The ingester validates this and refuses a
+  file that dangles — a dangling edge creates a phantom node under `MERGE`, which is
+  silently wrong data, the worst failure mode this project has.
+- **`CALLS` comes from `ts-morph` symbol resolution**, never from name matching. Two
+  functions with the same name in different files are different nodes.
+- **Causal edges are not in this file.** `BROKE` / `FIXED_BY` are Phase 2 and carry a
+  `confidence` property; they are produced separately so the measured and heuristic
+  pipelines never get confused with one another.
+- Unresolved call targets are **dropped, not guessed**. A missing edge is recoverable; a
+  wrong one is not.
