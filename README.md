@@ -87,6 +87,29 @@ python3 -I store/queries.py ./repo.rl text src/context.ts  # blast radius
 
 The store is a single `.rl` file. No server, nothing to deploy — Relate runs in-process.
 
+## Use it from a coding agent
+
+hindsight ships an MCP server. `.mcp.json` wires it into Claude Code; point
+`HINDSIGHT_STORE` at your `.rl` file.
+
+| Tool | Answers |
+|---|---|
+| `blast_radius(symbol, file_hint?, depth?)` | what breaks if I change this |
+| `tests_covering(symbol, file_hint?)` | which tests exercise it |
+| `prior_breakages(symbol, file_hint?)` | has this broken before, and what fixed it |
+| `record_outcome(symbol, outcome, detail?)` | log what actually happened |
+| `graph_summary()` | what is in the store |
+
+Relate ships its own MCP server too, but it exposes Cypher. An agent does not want Cypher;
+it wants the three questions that need a graph.
+
+**On the single-writer lease.** Relate refuses a second *writable* open, so the server
+holds the store read-only — which means you can re-ingest while the agent keeps running.
+`record_outcome` therefore appends to a JSONL journal rather than writing to the graph;
+it is crash-safe and folds in on the next ingest as `measured` evidence. Having the server
+own all writes would mean stopping your agent to re-parse the repo, which is backwards for
+a tool meant to run all day.
+
 ## Platform note
 
 Relate's prebuilt **Node** native library requires glibc 2.39 (Ubuntu 24.04 era). The

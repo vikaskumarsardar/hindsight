@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "hindsight": {
+      "command": "python3",
+      "args": ["-I", "agent/server.py"],
+      "env": {
+        "HINDSIGHT_STORE": "./hono.rl",
+        "HINDSIGHT_JOURNAL": "./outcomes.jsonl"
+      }
+    }
+  }
+}

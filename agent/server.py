@@ -1,0 +1,179 @@
+"""hindsight MCP server — the agent surface.
+
+Relate ships its own MCP server (`relate serve --mcp`), but that exposes Cypher. An agent
+does not want Cypher; it wants answers to the three questions that need a graph. These
+tools are those questions, and nothing else.
+
+STORE LIFECYCLE. Relate enforces a single-writer lease (VERIFIED.md G8): a second
+*writable* open is refused. So this server opens read-only, which G8b proves works while
+an ingester holds the store for writing -- you can re-ingest without stopping the agent.
+
+That leaves write-back with nowhere to go, so `record_outcome` appends to a JSONL journal
+instead of writing to the graph. It is the simplest thing that respects the lease, it is
+crash-safe (append-only), and the journal folds into the graph on the next ingest. The
+alternative -- having the server own all writes -- would mean stopping the agent to
+re-parse the repo, which is exactly backwards for a tool meant to run all day.
+
+NOTE: this package is deliberately NOT called `mcp`; that would shadow the installed SDK.
+"""
+import json, os, sys, time
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pylib"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from mcp.server.mcpserver import MCPServer
+from store import queries
+
+STORE = os.environ.get("HINDSIGHT_STORE", "./hono.rl")
+JOURNAL = os.environ.get("HINDSIGHT_JOURNAL", "./outcomes.jsonl")
+
+server = MCPServer(
+    name="hindsight",
+    instructions=(
+        "Graph of a TypeScript repo: symbols, calls, tests, commits, and mined break/fix "
+        "pairs. Use blast_radius before changing a symbol, tests_covering to find which "
+        "tests exercise it, and prior_breakages to see whether its file has a history of "
+        "regressions. Edges marked confidence='heuristic' are mined from commit messages "
+        "and are evidence, not proof."
+    ),
+)
+
+
+def _conn():
+    """One read-only connection per call. Relate is in-process, so opening is cheap, and
+    a fresh handle means a crashed call cannot poison later ones."""
+    return queries.open_store(STORE, read_only=True)
+
+
+def _resolve(conn, symbol, file_hint=None):
+    hits = queries.find_symbol(conn, symbol, file_hint)
+    if not hits:
+        return None, {"error": f"no symbol named {symbol!r}",
+                      "hint": "names are case-sensitive; pass file_hint to disambiguate"}
+    if len(hits) > 1 and not file_hint:
+        return None, {
+            "error": f"{len(hits)} symbols named {symbol!r}; pass file_hint to choose",
+            "candidates": [{"file": h["file"], "line": int(h["line"]), "kind": h["kindOf"]}
+                           for h in hits[:10]],
+        }
+    return hits[0], None
+
+
+def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
+    """What breaks if this symbol changes: every transitive caller, with hop distance.
+
+    Hop distance is the risk signal -- a direct caller is a different proposition from one
+    four hops away. Call this before editing a symbol you did not write.
+    """
+    conn = _conn()
+    try:
+        target, err = _resolve(conn, symbol, file_hint or None)
+        if err:
+            return err
+        t0 = time.time()
+        rows = queries.blast_radius(conn, target["id"], depth)
+        callers = [{"name": r["name"], "file": r["file"], "line": int(r["line"]),
+                    "hops": int(r["hops"])} for r in rows]
+        return {
+            "symbol": {"name": target["name"], "file": target["file"],
+                       "line": int(target["line"])},
+            "callerCount": len(callers),
+            "maxHops": max((c["hops"] for c in callers), default=0),
+            "elapsedMs": round((time.time() - t0) * 1000, 1),
+            "callers": callers[:200],
+        }
+    finally:
+        conn.close()
+
+
+def tests_covering(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
+    """Which tests reach this symbol, directly or through the call graph.
+
+    Answers "what should I run?" without running anything. Check `confidence`: "static"
+    means the test's call graph reaches the symbol; "measured" means a coverage run
+    observed it execute.
+    """
+    conn = _conn()
+    try:
+        target, err = _resolve(conn, symbol, file_hint or None)
+        if err:
+            return err
+        rows = queries.tests_covering(conn, target["id"], depth)
+        return {
+            "symbol": {"name": target["name"], "file": target["file"]},
+            "testCount": len(rows),
+            "tests": [{"test": r["test"], "file": r["file"]} for r in rows[:200]],
+        }
+    finally:
+        conn.close()
+
+
+def prior_breakages(symbol: str, file_hint: str = "", limit: int = 10) -> dict:
+    """Has this code broken before, and what fixed it.
+
+    Pairs a `fix:` commit with the commit that last touched the same file. These are
+    HEURISTIC: git knows a commit said fix: and what preceded it, not that one caused the
+    other. Treat a pair as a lead worth reading, never as proof.
+    """
+    conn = _conn()
+    try:
+        target, err = _resolve(conn, symbol, file_hint or None)
+        if err:
+            return err
+        rows = queries.prior_breakages(conn, target["id"], limit)
+        return {
+            "symbol": {"name": target["name"], "file": target["file"]},
+            "pairCount": len(rows),
+            "confidence": "heuristic",
+            "pairs": [{
+                "fix": {"sha": r["fixSha"], "subject": r["fixSubject"]},
+                "suspect": {"sha": r["suspectSha"], "subject": r["suspectSubject"]},
+                "gapDays": float(r["gapDays"]) if r["gapDays"] is not None else None,
+                "basis": r["basis"],
+            } for r in rows],
+        }
+    finally:
+        conn.close()
+
+
+def record_outcome(symbol: str, outcome: str, detail: str = "", file_hint: str = "") -> dict:
+    """Record what actually happened after a change -- "broke", "fixed" or "verified".
+
+    Appended to a journal rather than written to the graph, because the graph is held
+    read-only here (see the module docstring). The next ingest folds these in as MEASURED
+    evidence, which is what makes them worth more than the mined heuristics.
+    """
+    if outcome not in ("broke", "fixed", "verified"):
+        return {"error": "outcome must be one of: broke, fixed, verified"}
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "symbol": symbol, "fileHint": file_hint,
+        "outcome": outcome, "detail": detail[:2000],
+        "confidence": "measured",
+    }
+    with open(JOURNAL, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+    return {"recorded": entry, "journal": os.path.abspath(JOURNAL)}
+
+
+def graph_summary() -> dict:
+    """What is in the graph: node and edge counts by type. Useful for sanity-checking
+    that the store is loaded before trusting an empty answer."""
+    conn = _conn()
+    try:
+        return {"store": os.path.abspath(STORE),
+                "counts": {k: int(v) for k, v in queries.summary(conn).items()}}
+    finally:
+        conn.close()
+
+
+for fn in (blast_radius, tests_covering, prior_breakages, record_outcome, graph_summary):
+    server.add_tool(fn)
+
+
+if __name__ == "__main__":
+    if not os.path.exists(STORE):
+        print(f"hindsight: store {STORE!r} not found. Run `make graph` first.", file=sys.stderr)
+        sys.exit(1)
+    server.run(transport="stdio")
