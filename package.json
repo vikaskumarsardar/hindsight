@@ -1,0 +1,17 @@
+{
+  "name": "hindsight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Causal-memory and blast-radius graph for coding agents, built on Relate",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "parse": "node parser/parse.mjs",
+    "profile": "node parser/profile.mjs"
+  },
+  "dependencies": {
+    "ts-morph": "^28.0.0"
+  }
+}

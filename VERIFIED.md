@@ -1,0 +1,191 @@
+# VERIFIED.md — Relate ground truth
+
+**Rule:** nothing goes in this file without a citation — a doc URL, a file path in the
+installed package, or a pasted result from a smoke test in `phase0/`. No Relate API call is
+written anywhere in this project unless it appears below.
+
+Verified: **2026-11-25** · Relate **1.2.0** · Node **v24.15.0** · Ubuntu 22.04 x86_64
+
+---
+
+## Gate results
+
+| ID | Question | Result | Evidence |
+|----|----------|--------|----------|
+| G1 | Node binding installs | ✅ `@relate/relate@1.2.0`, 4 pkgs, 0 vulns | `npm ls` |
+| G2 | Persistent store survives restart | ✅ **PASS** (dir + single-file `.rl`) | `phase0/smoke.py` |
+| G3 | **Variable-length paths** `-[:CALLS*1..4]->` | ✅ **PASS** | `phase0/smoke-wasm.mjs` |
+| G3b | Unbounded depth `-[:CALLS*]->` | ✅ PASS | `phase0/smoke-wasm.mjs` |
+| G4 | JS API signatures | ✅ captured below | `node_modules/@relate/relate/index.d.ts` |
+| G5 | MCP server | ✅ ships with engine: `relate serve --mcp 7475` | repo README |
+| G6 | `MERGE`, params, `CREATE INDEX` | ✅ all PASS | `phase0/smoke-wasm.mjs` |
+| G7 | Bulk load + 4-hop timing | ✅ **PASS** — 4-hop in **3ms** | `phase0/smoke.py` |
+
+| G8 | Single-writer lease enforced | ✅ confirmed — `OperationalError` | `phase0/smoke.py` |
+| G8b | `read_only` reader while writer holds store | ✅ **PASS** | `phase0/smoke.py` |
+
+**ALL GATES PASS. Phase 0 complete.** G3 was the project's one fatal risk and it is dead.
+
+### Measured performance (in-memory, this machine)
+
+| Operation | Result |
+|---|---|
+| 50,000 nodes via batched `UNWIND` (10k/stmt) | **784 ms** |
+| 150,000 edges via batched `UNWIND` + `MATCH` | **5,384 ms** |
+| **4-hop traversal `-[:CALLS*1..4]->`** | **3 ms** |
+
+A whole-repo graph loads in seconds and answers blast-radius in single-digit milliseconds.
+That 3ms number belongs in the demo video.
+
+### G8b resolves the MCP design question
+
+`read_only=True` readers work *while a writer holds the store*. So the Phase 3 MCP server
+opens read-only and reads live data with no lease fight. Only `record_outcome` write-back
+needs a separate path.
+
+---
+
+## Blocker: prebuilt native lib needs a newer glibc than this machine
+
+```
+Error: Failed to load shared library:
+  /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.39' not found
+  (required by node_modules/@relate/relate-linux-x64/lib/librelate_ffi.so)
+```
+
+- This machine: Ubuntu 22.04.5 LTS, **glibc 2.35**
+- `librelate_ffi.so` requires up to **GLIBC_2.39** (Ubuntu 24.04 / Debian 13 era)
+
+**This is a local dev-environment problem, not a project problem.** Judges running
+`npm install @relate/relate` on a current machine get a working binary.
+
+### Platform matrix — measured, not assumed
+
+| Path | glibc needed | Works here? |
+|---|---|---|
+| `@relate/relate@1.2.0` (Node, native) | **2.39** | ❌ |
+| `@relate/relate@1.1.0` / `1.0.2` | **2.39** | ❌ |
+| **`@relate/relate@1.0.0`** (Node, native) | **2.35** | ✅ **verified running** |
+| **`relate-db@1.2.0`** (Python, PyO3) | **2.17** (manylinux2014) | ✅ **verified running** |
+| `@relate/relate-wasm@1.2.0` | none | ✅ in-memory only; OPFS is browser-only |
+
+**Why Python escapes it:** PyPI's manylinux policy forces wheels to a glibc 2.17 baseline.
+npm has no equivalent policy, so the Node binary is linked against whatever the build host
+had — 2.39. Nothing to do with the languages themselves.
+
+Available here if needed: cargo/rustc **1.93.1**, Docker **29.2.1** (daemon not running).
+
+Loader search order, per the package README: `RELATE_LIB` env var → platform package →
+repo `target/debug` and `target/release`. So a locally built `.so` pointed at by
+`RELATE_LIB` takes precedence over the broken prebuilt one.
+
+---
+
+## Native API — `@relate/relate` (the production path)
+
+Source: `node_modules/@relate/relate/index.d.ts` and `README.md`.
+
+```js
+const { Database } = require("@relate/relate");
+
+const db   = Database.open(":memory:");          // or "./store"  or "./store.rl"
+const conn = db.connect();                       // connect(namespace?)
+
+conn.query("CREATE (:Person {name: $n})", { n: "Alice" });   // sync
+await conn.queryAsync("MATCH (p) RETURN p");                 // worker thread
+conn.query`MATCH (p {name: ${name}}) RETURN p`;              // tagged template, injection-safe
+
+db.checkpoint();                                 // flush to disk; no-op for :memory:
+```
+
+**Signatures** (verified in `index.d.ts`):
+
+| Member | Signature |
+|---|---|
+| `Database.open` | `static open(uri: string, options?: { readOnly?: boolean }): Database` |
+| `Database#connect` | `connect(namespace?: string): Connection` |
+| `Database#checkpoint` | `checkpoint(): void` |
+| `Connection#query` | `query(cypher: string, params?: {[k]: ParamValue}): Result` |
+| `Connection#queryAsync` | `queryAsync(...): Promise<Result>` |
+| `Connection#begin/commit/rollback` | `begin(): void` · `commit(): string \| null` · `rollback(): void` |
+
+**Result:** `.columns` · `.rows` (plain objects keyed by column) · `.single()` ·
+`.stats` (11 counters) · `.bookmark` · `.consume()` → summary · `.graph()` → deduped
+nodes/relationships · `.notifications` · `.plan`
+
+**Storage modes:**
+
+| Store | Open with |
+|---|---|
+| In-memory | `Database.open(":memory:")` |
+| Directory (WAL + Parquet shards) | `Database.open("./store")` |
+| **Single file** (WAL + snapshot + catalog in one `.rl`) | `Database.open("./store.rl")` |
+| Read-only reader | `Database.open("./store", { readOnly: true })` |
+
+**Errors:** `RelateError` with `code` (Neo4j status code), `gqlStatus`,
+`stage` (`compile`/`runtime`/`internal`), `retryable`. Write-write conflict is the
+retryable case and can surface on the statement *or* on `commit()` — check both.
+
+---
+
+## Two constraints that change the design
+
+### 1. Single-writer lease
+
+> "A second *writable* open of the same store is refused (single-writer lease); use
+> `readOnly` for readers." — package README
+
+**Consequence for Phase 3:** the MCP server must open the store with
+`{ readOnly: true }`, or the ingester and the MCP server will fight over the lease.
+Writes from `record_outcome` need either a separate store, a writer queue, or the
+server process owning all writes. **Decide this before building the MCP layer.**
+
+### 2. Bulk loading needs `UNWIND`
+
+> "Send rows in batches with `UNWIND $rows`, a few tens of thousands per statement,
+> rather than one huge statement or one statement per row." — package README
+
+**Consequence for Phase 1:** the ingester batches. No per-node `CREATE` loops.
+
+---
+
+## WASM API — `@relate/relate-wasm` (browser demo path)
+
+Different surface from the native binding. Verified working under Node for in-memory use:
+
+```js
+import { initSync, RelateDb } from "@relate/relate-wasm";
+initSync({ module: readFileSync(require.resolve("@relate/relate-wasm/relate_bg.wasm")) });
+
+const db = new RelateDb();                       // in-memory
+const json = db.execute(cypher, paramsJson);     // -> JSON envelope string
+const many = db.executeScript(script, paramsJson); // -> string[]
+await RelateDb.open("opfs://graph");             // durable — browser dedicated worker ONLY
+```
+
+`execute()` returns a JSON envelope with `columns`, `columnTypes`, `rows`, `error`,
+`notifications`, `plan`, plus timing breakdown (`parse_ms`, `plan_ms`, `execute_ms`,
+`elapsed_ms`).
+
+**Confirmed:** `RelateDb.open("opfs://graph")` fails under Node with
+`storage error: OPFS needs a dedicated worker`. WASM persistence is browser-only.
+Node must use the native binding.
+
+---
+
+## Other surfaces (from repo README, not yet smoke-tested here)
+
+- CLI: `relate --json -d ./store "MATCH ..."` · modes `table|csv|json|jsonl|envelope|markdown|cypher`
+- Server: `relate serve --database ./store --bolt 7687 --http 7474 --mcp 7475`
+  — stock `neo4j-driver` connects over Bolt; MCP is streamable HTTP; loopback + token by default
+- Agent skill shipped in the package: `node_modules/@relate/relate/.agents/skills/relate/SKILL.md`
+- Cypher dialect: **Cypher 25**
+
+---
+
+## Open questions
+
+- [ ] G7: bulk load throughput and 4-hop latency at ~50k nodes / 150k edges (needs native lib)
+- [ ] G2: single-file `.rl` persistence round-trip (needs native lib)
+- [ ] Does `Database`/`Connection` expose `close()`? Not found in the `index.d.ts` grep — confirm
+- [ ] Exact shape of the bundled MCP server's tools — does it expose raw Cypher only?

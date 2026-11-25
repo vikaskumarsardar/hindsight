@@ -1,0 +1,11 @@
+node_modules/
+pylib/
+.venv/
+*.rl
+phase0/store_dir/
+phase0/store.rl
+facts.json
+out/
+.DS_Store
+__pycache__/
+*.pyc
