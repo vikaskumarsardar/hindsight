@@ -20,7 +20,7 @@ help:
 
 setup:    ## install Node and Python dependencies
 	npm install
-	pip install --target ./pylib relate-db "mcp>=1.2"
+	pip install --target ./pylib "relate-db>=1.2,<2" "mcp>=1.2,<3"
 
 target:   ## clone the demo repo (hono) if it is not already here
 	@test -d $(REPO) || (mkdir -p $(TARGETS) && \
