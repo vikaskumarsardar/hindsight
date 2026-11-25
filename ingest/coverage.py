@@ -1,117 +1,83 @@
-"""Produce Test nodes and COVERS edges.
+"""Derive Test nodes and COVERS edges from the parsed call graph.
 
-Two modes, and the difference between them is recorded on every edge rather than
-smoothed over:
+COVERS here means: *this test's body calls that symbol*, resolved by ts-morph, at
+`confidence: "static"`. That is a real, measured property of the code -- it is not a
+guess -- but it is a weaker claim than "a coverage run observed this line execute", and
+the label says so.
 
-  measured  an Istanbul/v8 coverage JSON says the test actually executed the code
-  static    the test file's symbols call the symbol, per the parser's resolved call graph
-
-Static edges are real evidence -- they come from the same symbol resolution as CALLS, not
-from guesswork -- but "is reachable from this test" is a weaker claim than "this test ran
-this line". Conflating them would overstate what the graph knows, so `confidence`
-distinguishes them and the README says which you are looking at.
+WHY THERE IS NO MEASURED MODE. An earlier version read Istanbul `coverage-final.json`
+and stamped edges `confidence: "measured"`. Review found it had never produced a single
+edge (it compared absolute report paths against repo-relative keys and silently matched
+nothing), and that when it did match it read Istanbul statement *indices* as line numbers
+-- fabricating "measured" evidence for code the report said never ran. Code that can
+invent measured evidence is worse than no code, so it is gone rather than patched behind
+a flag. If runtime coverage is wanted later, it needs per-test attribution
+(`--coverage.reporter=json` per test file), not an aggregate report.
 """
 import json, os, sys
 
 TEST_RE = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx", ".test.mts")
+# Test callbacks are named "<fn> <title>" by the parser, e.g. `it renders a header`.
+TEST_FNS = ("it ", "test ", "describe ", "bench ", "suite ", "fit ", "xit ")
 
 
 def is_test_file(path):
     return any(path.endswith(ext) for ext in TEST_RE)
 
 
-def static_covers(facts):
-    """Derive COVERS from the parsed call graph: a test file's symbols call source symbols."""
-    nodes_by_id = {n["id"]: n for n in facts["nodes"]}
-    sym_file = {n["id"]: n["props"]["file"]
-                for n in facts["nodes"] if n["kind"] == "Symbol"}
+def is_test_symbol(props):
+    """A named test callback, as opposed to a helper that merely lives in a test file."""
+    return is_test_file(props.get("file", "")) and props.get("name", "").startswith(TEST_FNS)
 
-    test_nodes, edges, seen = [], [], set()
+
+def static_covers(facts):
+    """COVERS edges from each test to the production symbols its body reaches.
+
+    Granularity is per test, not per file: `test:<file>#<title>`, matching
+    docs/facts-schema.md. File-level answers were a visibly weaker demo and contradicted
+    the contract.
+    """
+    sym = {n["id"]: n["props"] for n in facts["nodes"] if n["kind"] == "Symbol"}
+
+    test_nodes, edges, seen_tests, seen_edges = [], [], set(), set()
     for e in facts["edges"]:
         if e["type"] != "CALLS":
             continue
-        src_file = sym_file.get(e["from"])
-        dst_file = sym_file.get(e["to"])
-        if not src_file or not dst_file:
+        src, dst = sym.get(e["from"]), sym.get(e["to"])
+        if not src or not dst:
             continue
-        if not is_test_file(src_file) or is_test_file(dst_file):
-            continue                      # only test -> production edges count
+        if not is_test_symbol(src) or is_test_file(dst.get("file", "")):
+            continue                      # only named test -> production edges count
 
-        tid = f"test:{src_file}"
-        if tid not in seen:
-            seen.add(tid)
-            test_nodes.append({
-                "kind": "Test", "id": tid,
-                "props": {"name": os.path.basename(src_file), "file": src_file},
-            })
+        title = src["name"].split(" ", 1)[1] if " " in src["name"] else src["name"]
+        tid = f"test:{src['file']}#{title}"
+        if tid not in seen_tests:
+            seen_tests.add(tid)
+            test_nodes.append({"kind": "Test", "id": tid,
+                               "props": {"name": title, "file": src["file"]}})
+        key = (tid, e["to"])
+        if key in seen_edges:
+            continue
+        seen_edges.add(key)
         edges.append({"type": "COVERS", "from": tid, "to": e["to"],
                       "props": {"confidence": "static"}})
-
-    # Dedupe: many call sites in one file reach the same symbol.
-    uniq, out = set(), []
-    for e in edges:
-        k = (e["from"], e["to"])
-        if k in uniq:
-            continue
-        uniq.add(k)
-        out.append(e)
-    return test_nodes, out
-
-
-def measured_covers(cov_json, facts):
-    """Map an Istanbul coverage report onto symbols by line containment."""
-    syms = [n for n in facts["nodes"] if n["kind"] == "Symbol"]
-    by_file = {}
-    for s in syms:
-        by_file.setdefault(s["props"]["file"], []).append(s)
-
-    test_nodes, edges, seen = [], [], set()
-    for abs_path, entry in cov_json.items():
-        rel = entry.get("path", abs_path)
-        rel = rel.split("/")[-1] if rel.startswith("/") and rel not in by_file else rel
-        candidates = by_file.get(rel)
-        if not candidates:
-            continue
-        covered_lines = {int(ln) for ln, hits in entry.get("s", {}).items() if hits}
-        stmt_map = entry.get("statementMap", {})
-        hit_lines = {stmt_map[k]["start"]["line"]
-                     for k, hits in entry.get("s", {}).items()
-                     if hits and k in stmt_map}
-        covered_lines |= hit_lines
-        for s in candidates:
-            if s["props"]["line"] in covered_lines:
-                tid = f"test:{rel}"
-                if tid not in seen:
-                    seen.add(tid)
-                    test_nodes.append({"kind": "Test", "id": tid,
-                                       "props": {"name": os.path.basename(rel), "file": rel}})
-                edges.append({"type": "COVERS", "from": tid, "to": s["id"],
-                              "props": {"confidence": "measured"}})
     return test_nodes, edges
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        raise SystemExit("usage: python3 ingest/coverage.py <facts.json> <out.json> [coverage-final.json]")
+        raise SystemExit("usage: python3 ingest/coverage.py <facts.json> <out.json>")
     facts = json.load(open(sys.argv[1], encoding="utf-8"))
-    out = sys.argv[2]
+    test_nodes, edges = static_covers(facts)
 
-    if len(sys.argv) > 3 and os.path.isfile(sys.argv[3]):
-        cov = json.load(open(sys.argv[3], encoding="utf-8"))
-        test_nodes, edges = measured_covers(cov, facts)
-        mode = "measured"
-    else:
-        test_nodes, edges = static_covers(facts)
-        mode = "static"
-
-    # Edge endpoints must exist in the same facts file, so carry the symbols through.
+    # Edge endpoints must exist in the same facts file -- load.py refuses danglers.
     referenced = {e["to"] for e in edges}
     carried = [n for n in facts["nodes"] if n["id"] in referenced]
 
     json.dump({
         "version": 1,
-        "source": dict(facts["source"], generator=f"ingest/coverage.py@0.1.0:{mode}"),
+        "source": dict(facts["source"], generator="ingest/coverage.py@0.2.0:static"),
         "nodes": test_nodes + carried,
         "edges": edges,
-    }, open(out, "w", encoding="utf-8"), indent=1)
-    print(f"{mode} coverage: {len(test_nodes)} test files, {len(edges)} COVERS edges -> {out}")
+    }, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+    print(f"static coverage: {len(test_nodes)} tests, {len(edges)} COVERS edges -> {sys.argv[2]}")

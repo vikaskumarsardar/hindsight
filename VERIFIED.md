@@ -245,6 +245,10 @@ Node must use the native binding.
 | bare `CREATE INDEX` re-run | ❌ `OperationalError: semantic error: IndexAlreadyExists` | hit during multi-file load |
 | `coalesce(r.loc, f.loc)` in `SET` | ✅ works | `ingest/load.py` |
 | `-[:CALLS*1..N]->` and `-[:CALLS*]->` | ✅ works | `phase0/smoke.py` G3/G3b |
+| `-[:CALLS*0..N]->` (zero-length allowed) | ✅ works | tested against `hono.rl` |
+| `ON CREATE SET` / `ON MATCH SET` | ✅ supported | tested 2026-11-25 |
+| `CASE WHEN ... THEN ... ELSE ... END` in `SET` | ✅ supported | tested 2026-11-25 |
+| `cursor.stats` → `relationships_created` | ✅ populated | `ingest/load.py` |
 | `UNWIND $rows AS r` batched writes | ✅ works, 10k/stmt | `ingest/load.py` |
 | `MERGE (a)-[e:T]->(b) SET e += r.props` | ✅ supported | tested 2026-11-25 |
 | relationship properties read back with types intact | ✅ str/float preserved | tested 2026-11-25 |

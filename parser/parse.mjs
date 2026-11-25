@@ -20,6 +20,23 @@ const DECL_KINDS = new Set([
   SyntaxKind.SetAccessor,
 ]);
 
+// Vitest/Jest/Mocha register tests as `it("title", () => {...})`. The callback is
+// anonymous, so without this every call made *inside a test body* has no owning symbol
+// and is dropped -- which meant COVERS described top-level fixtures rather than tests.
+const TEST_FNS = new Set(["it", "test", "describe", "bench", "suite", "fit", "xit"]);
+
+/** If this function is a test callback, the test's title names it. */
+function testCallbackName(node) {
+  const call = node.getParent();
+  if (!call || !Node.isCallExpression(call)) return null;
+  const callee = call.getExpression().getText().split(".")[0];
+  if (!TEST_FNS.has(callee)) return null;
+  const first = call.getArguments()[0];
+  if (!first || !Node.isStringLiteral(first)) return null;
+  const title = first.getLiteralValue().trim();
+  return title ? `${callee} ${title}` : null;
+}
+
 const toPosix = (p) => p.split(sep).join(posix.sep);
 const fileId = (p) => `file:${toPosix(p)}`;
 const symId = (p, name) => `sym:${toPosix(p)}#${name}`;
@@ -33,11 +50,48 @@ function declName(node) {
     const n = node.getName();
     if (n) return n;
   }
+  // A test callback is named by its title.
+  const asTest = testCallbackName(node);
+  if (asTest) return asTest;
   // An arrow/function expression assigned to a variable takes the variable's name.
   const varDecl = node.getFirstAncestorByKind(SyntaxKind.VariableDeclaration);
   if (varDecl) return varDecl.getName();
   return null;
 }
+
+/**
+ * Finding 11: `isExported` does not exist on ArrowFunction, so the old ternary reported
+ * false for `export const f = () => {}` -- the dominant TS idiom. Walk to the statement
+ * that actually carries the modifier.
+ */
+function isExportedDecl(decl) {
+  try {
+    if (typeof decl.isExported === "function" && decl.isExported()) return true;
+    const stmt = decl.getFirstAncestorByKind(SyntaxKind.VariableStatement);
+    if (stmt && typeof stmt.isExported === "function") return stmt.isExported();
+  } catch { /* some nodes have neither */ }
+  return false;
+}
+
+/**
+ * Kinds that may be the TARGET of a CALLS edge. Finding 6: resolution also lands on
+ * parameters, binding elements and type members, and minting Symbol nodes for those put
+ * 235 non-definitions (14% of all symbols) into the graph -- so "what breaks if I change
+ * `next`?" would traverse a callback parameter. They also shared the `sym:<file>#<name>`
+ * namespace with real definitions, silently merging a parameter with a function of the
+ * same name. Anything not a definition is dropped, per this file's own rule.
+ */
+const TARGET_KINDS = new Set([
+  SyntaxKind.FunctionDeclaration,
+  SyntaxKind.MethodDeclaration,
+  SyntaxKind.ClassDeclaration,
+  SyntaxKind.FunctionExpression,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.GetAccessor,
+  SyntaxKind.SetAccessor,
+  SyntaxKind.VariableDeclaration,
+  SyntaxKind.PropertyDeclaration,
+]);
 
 /** The named declaration that encloses a node — the "from" end of a CALLS edge. */
 function enclosingDecl(node) {
@@ -88,6 +142,9 @@ function loadProject(repoPath) {
   const project = new Project({
     compilerOptions: { allowJs: false, target: 99, module: 99, moduleResolution: 2 },
   });
+  // Note: when several referenced projects exist, the one contributing the most files
+  // wins -- which is usually the *spec* config. That is deliberate: test files must be in
+  // the graph for COVERS to exist at all. Do not "fix" this to prefer the build config.
   project.addSourceFilesAtPaths([
     `${repoPath}/**/*.{ts,tsx,mts}`,
     `!${repoPath}/**/node_modules/**`,
@@ -98,6 +155,16 @@ function loadProject(repoPath) {
 }
 
 export function parseRepo(repoPath, { limit = 0 } = {}) {
+  // Check this first: the old code ran rev-parse *after* the whole parse, so a mistyped
+  // path cost minutes before failing.
+  let commit;
+  try {
+    commit = execFileSync("git", ["rev-parse", "--short", "HEAD"],
+                          { cwd: repoPath, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    throw new Error(`${repoPath} is not a git repository (or has no commits)`);
+  }
+
   const { project, via } = loadProject(repoPath);
   if (project.getSourceFiles().length === 0)
     throw new Error(`no TypeScript source files found under ${repoPath}`);
@@ -109,10 +176,15 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
 
   const inRepo = new Set(sourceFiles.map(sf => sf.getFilePath()));
   const nodes = new Map();   // id -> node
-  const edges = new Set();   // "type|from|to"
+  const edges = new Set();   // type \u0000 from \u0000 to
+  const stats = { callSites: 0, noEnclosing: 0, unresolved: 0, external: 0,
+                  notADefinition: 0, resolved: 0 };
 
   const addNode = (n) => { if (!nodes.has(n.id)) nodes.set(n.id, n); };
-  const addEdge = (type, from, to) => { if (from !== to) edges.add(`${type}|${from}|${to}`); };
+  // NUL cannot appear in a path or identifier, unlike "|" which a quoted member name
+  // ("a|b"() {}) or a POSIX path can contain -- splitting on that truncated the target.
+  // Self-edges are dropped: direct recursion is real but adds no blast-radius information.
+  const addEdge = (type, from, to) => { if (from !== to) edges.add([type, from, to].join("\u0000")); };
 
   const rp = (abs) => toPosix(relative(repoPath, abs));
 
@@ -132,7 +204,7 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
           props: {
             name, file: path,
             line: decl.getStartLineNumber(),
-            exported: typeof decl.isExported === "function" ? decl.isExported() : false,
+            exported: isExportedDecl(decl),
             kindOf: decl.getKindName(),
           },
         });
@@ -152,13 +224,15 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
     }
 
     for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      stats.callSites++;
       const caller = enclosingDecl(call);
-      if (!caller) continue;                        // top-level call, no owning symbol
+      if (!caller) { stats.noEnclosing++; continue; }   // top-level call, no owning symbol
 
       const expr = call.getExpression();
       let symbol;
-      try { symbol = expr.getSymbol() ?? expr.getType().getSymbol(); } catch { continue; }
-      if (!symbol) continue;                        // unresolvable — drop, never guess
+      try { symbol = expr.getSymbol() ?? expr.getType().getSymbol(); }
+      catch { stats.unresolved++; continue; }
+      if (!symbol) { stats.unresolved++; continue; }  // unresolvable — drop, never guess
       // Follow re-exports to the original declaration. Without this a symbol imported
       // through a barrel file becomes its own node, splitting one function's callers
       // across several nodes and quietly understating every blast radius.
@@ -166,7 +240,10 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
 
       for (const decl of symbol.getDeclarations()) {
         const declFile = decl.getSourceFile().getFilePath();
-        if (!inRepo.has(declFile)) continue;         // call into a dependency
+        if (!inRepo.has(declFile)) { stats.external++; continue; }   // into a dependency
+        if (!TARGET_KINDS.has(decl.getKind())) {
+          stats.notADefinition++; continue;          // parameter/type member, not a definition
+        }
         const targetName = declName(decl);
         if (!targetName) continue;
         const targetPath = rp(declFile);
@@ -177,19 +254,17 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
             props: {
               name: targetName, file: targetPath,
               line: decl.getStartLineNumber(),
-              exported: typeof decl.isExported === "function" ? decl.isExported() : false,
+              exported: isExportedDecl(decl),
               kindOf: decl.getKindName(),
             },
           });
           addEdge("DEFINED_IN", targetId, fileId(targetPath));
         }
+        stats.resolved++;
         addEdge("CALLS", symId(path, caller.name), targetId);
       }
     }
   }
-
-  const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"],
-                              { cwd: repoPath, encoding: "utf8" }).trim();
 
   return {
     version: 1,
@@ -198,12 +273,13 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
       path: repoPath,
       commit,
       generatedAt: new Date().toISOString(),
-      generator: "parser/parse.mjs@0.1.0",
+      generator: "parser/parse.mjs@0.2.0",
       loadedVia: via,
+      stats,
     },
     nodes: [...nodes.values()],
     edges: [...edges].map(e => {
-      const [type, from, to] = e.split("|");
+      const [type, from, to] = e.split("\u0000");
       return { type, from, to };
     }),
   };
@@ -225,5 +301,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`parsed ${facts.source.repo}@${facts.source.commit} via ${facts.source.loadedVia} in ${Date.now() - t0}ms`);
   console.log("nodes:", JSON.stringify(byKind));
   console.log("edges:", JSON.stringify(byType));
+  const st = facts.source.stats, pct = (n) => ((n / st.callSites) * 100).toFixed(1) + "%";
+  console.log(`call sites: ${st.callSites} — resolved ${st.resolved} (${pct(st.resolved)}), `
+    + `external ${pct(st.external)}, unresolved ${pct(st.unresolved)}, `
+    + `not-a-definition ${pct(st.notADefinition)}, no-owner ${pct(st.noEnclosing)}`);
   console.log("->", out);
 }

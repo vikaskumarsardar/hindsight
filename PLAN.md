@@ -73,7 +73,7 @@ Applies to every phase, to you and to any AI assistant on this project.
 (:Symbol)-[:DEFINED_IN]->(:File)
 (:File)-[:IMPORTS]->(:File)
 (:Test)-[:COVERS]->(:Symbol)
-(:Commit)-[:TOUCHED]->(:Symbol)
+(:Commit)-[:TOUCHED]->(:File)        # not Symbol: line numbers drift
 ```
 
 **Causal (Phase 2)** — every edge carries `confidence: "measured" | "heuristic"`
@@ -121,9 +121,17 @@ All seven gates pass. Evidence in `phase0/`, findings in VERIFIED.md.
 
 Having both beats having one mature repo of your own — you get scale *and* a live demo.
 
-Target A selection criteria: real coverage output, genuine runtime call depth (not a flat
-utility library), conventional commits, ingests in minutes. Profile two candidates on Day 2
-and pick. `hono` and `trpc` are starting points — **measure, don't take them on faith**.
+**Target A is `hono`** — decided on measured data, 2026-11-25:
+
+| repo | src files | LOC | commits | conv. ratio | `fix:` commits | monorepo |
+|---|---|---|---|---|---|---|
+| **hono** | 296 | 31,837 | 2,970 | 0.75 | **302** | **no** |
+| trpc | 1,137 | 127,603 | 5,329 | 0.89 | 282 | yes |
+| zod | 311 | 52,241 | 3,286 | 0.62 | 196 | yes |
+
+Not a monorepo means one tsconfig and no project references; it also has the most `fix:`
+commits, which is what Phase 2 mines. The profiling script was deleted once the decision
+was made — its output is this table.
 
 Build:
 - [ ] `parser/` (Node, ts-morph) — symbols, `CALLS` via `findReferences()`, imports → `facts.json`

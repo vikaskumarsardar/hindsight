@@ -19,9 +19,23 @@ CODE_EXT = (".ts", ".tsx", ".mts")
 SEP = "\x1e"
 
 
-def git(repo, *args):
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True,
-                          text=True, errors="replace").stdout
+def git(repo, *args, check=True):
+    """Run git, and by default fail loudly.
+
+    The old version ignored the exit status, so pointing this at a directory that is not
+    a git repository produced a valid-looking facts file with zero commits and exit 0 --
+    a mistyped path became a silently empty graph layer.
+
+    `-c core.quotePath=false` matters too: with git's default, a path containing
+    non-ASCII is emitted quoted and octal-escaped ("src/caf\303\251.ts"), which does not
+    end in .ts, so every commit touching that file silently disappeared.
+    """
+    r = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=repo,
+                       capture_output=True, text=True, errors="replace")
+    if check and r.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed in {repo}: "
+                         f"{r.stderr.strip()[:200] or 'exit ' + str(r.returncode)}")
+    return r.stdout
 
 
 def mine(repo, limit=1500):

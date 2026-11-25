@@ -123,8 +123,6 @@ matrix.
 ```
 parser/      Node + ts-morph — symbol and call extraction
   parse.mjs      the parser
-  profile.mjs    measures candidate repos before committing to one
-  diagnose.mjs   measures call-resolution recall after changing resolution logic
 ingest/      Python — git history, coverage, and the Relate loader
 store/       the queries
 docs/        facts-schema.md — the parser/ingester contract

@@ -11,3 +11,5 @@ __pycache__/
 *.pyc
 out-*.json
 outcomes.jsonl
+.hindsight-watch.json
+out-watch.json

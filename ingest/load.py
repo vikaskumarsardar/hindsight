@@ -33,6 +33,10 @@ EDGE_SPEC = {
     "COVERS":     ("Test",   "Symbol"),
     "TOUCHED":    ("Commit", "File"),
     "FIXES":      ("Commit", "Commit"),
+    # Track B, measured from observed test runs -- a different epistemic class from
+    # FIXES, which is mined from commit messages. Separate types keep them legible.
+    "BROKE":      ("Commit", "Test"),
+    "FIXED_BY":   ("Test",   "Commit"),
 }
 
 
@@ -48,15 +52,29 @@ def validate(facts):
     traversal afterwards is wrong in a way nothing surfaces. Refusing the file is the
     only safe response.
     """
-    ids = {n["id"] for n in facts["nodes"]}
-    bad = [e for e in facts["edges"] if e["from"] not in ids or e["to"] not in ids]
+    kind_of = {n["id"]: n["kind"] for n in facts["nodes"]}
+    bad = [e for e in facts["edges"] if e["from"] not in kind_of or e["to"] not in kind_of]
     if bad:
         sample = "; ".join(f'{e["type"]} {e["from"]} -> {e["to"]}' for e in bad[:3])
         raise SystemExit(f"refusing to load: {len(bad)} edge(s) with a missing endpoint. {sample}")
+
     unknown = {e["type"] for e in facts["edges"]} - set(EDGE_SPEC)
     if unknown:
         raise SystemExit(f"refusing to load: unknown edge type(s) {sorted(unknown)}")
-    return len(ids)
+
+    # The write is `MATCH (a:Label {id}) ... MERGE`, so an endpoint of the wrong label
+    # matches nothing: the edge is dropped with no error, while the summary still counts
+    # it as written. Catching it here is the only place it is visible.
+    mismatched = []
+    for e in facts["edges"]:
+        want_from, want_to = EDGE_SPEC[e["type"]]
+        if kind_of[e["from"]] != want_from or kind_of[e["to"]] != want_to:
+            mismatched.append(f'{e["type"]}: {kind_of[e["from"]]}->{kind_of[e["to"]]} '
+                              f'(expected {want_from}->{want_to}) for {e["from"]}')
+    if mismatched:
+        raise SystemExit(f"refusing to load: {len(mismatched)} edge(s) with wrong endpoint "
+                         f"labels. " + "; ".join(mismatched[:3]))
+    return len(kind_of)
 
 
 def load(facts_path, store):
@@ -64,6 +82,13 @@ def load(facts_path, store):
     n_ids = validate(facts)
 
     conn = relate.connect(store)
+    try:
+        return _load(conn, facts, store, n_ids)
+    finally:
+        conn.close()
+
+
+def _load(conn, facts, store, n_ids):
     for label in ("File", "Symbol", "Test", "Commit"):
         # IF NOT EXISTS keeps the loader re-runnable: several fact files load into
         # one store, and a bare CREATE INDEX throws IndexAlreadyExists on the second.
@@ -75,7 +100,7 @@ def load(facts_path, store):
         rows = [dict(n["props"], id=n["id"]) for n in facts["nodes"] if n["kind"] == kind]
         for r in rows:                      # absent optional fields must bind as NULL
             for opt in ("loc", "line", "exported", "kindOf", "name", "file", "sha",
-                        "ts", "subject", "conventional", "isRevert", "confidence"):
+                        "ts", "subject", "conventional", "isRevert"):
                 r.setdefault(opt, None)
         if not rows:
             continue
@@ -95,11 +120,26 @@ def load(facts_path, store):
         has_props = any(e.get("props") for e in selected)
         rows = [{"f": e["from"], "t": e["to"], "props": e.get("props") or {}}
                 for e in selected]
-        cypher = (f"UNWIND $rows AS r MATCH (a:{lfrom} {{id: r.f}}), (b:{lto} {{id: r.t}}) "
-                  f"MERGE (a)-[e:{etype}]->(b)" + (" SET e += r.props" if has_props else ""))
+        cypher = f"UNWIND $rows AS r MATCH (a:{lfrom} {{id: r.f}}), (b:{lto} {{id: r.t}}) " \
+                 f"MERGE (a)-[e:{etype}]->(b)"
+        if has_props:
+            # MERGE matches on endpoints and type only, so a bare `SET e += r.props` on a
+            # second load would rewrite confidence -- downgrading an observed "measured"
+            # edge to "static", or worse, promoting a mined one to "measured". An
+            # observation must never be overwritten by an inference.
+            cypher += (" SET e += r.props"
+                       " SET e.confidence = CASE WHEN e.confidence = 'measured'"
+                       " THEN 'measured' ELSE r.props.confidence END")
+        created = 0
         for b in batches(rows):
-            conn.execute(cypher, {"rows": b})
-        written[etype] = len(rows)
+            cur = conn.execute(cypher, {"rows": b})
+            try:
+                created += int(dict(cur.stats).get("relationships_created", 0))
+            except (TypeError, ValueError):
+                pass
+        # Report what the engine did, not how many rows we handed it: those differ
+        # whenever an edge already existed or an endpoint failed to match.
+        written[etype] = {"rows": len(rows), "created": created}
     t_edges = time.time() - t0
 
     conn.commit()
@@ -108,7 +148,6 @@ def load(facts_path, store):
         "MATCH (n) RETURN count(n) AS nodes").single()["nodes"]
     rels = conn.execute(
         "MATCH ()-[r]->() RETURN count(r) AS rels").single()["rels"]
-    conn.close()
 
     print(f"loaded {facts['source']['repo']}@{facts['source']['commit']} -> {store}")
     print(f"  input: {n_ids} unique node ids, {len(facts['edges'])} edges")

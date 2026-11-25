@@ -138,6 +138,7 @@ def check_edge_props_persisted():
 
 def check_smoke_tests():
     suites = [
+        (["python3", "-I", "tests/test_ingest.py"], "unit tests"),
         (["python3", "-I", "phase0/smoke.py"], "native gates (python)"),
         (["node", "phase0/smoke-wasm.mjs"], "wasm gates (node)"),
     ]
@@ -152,7 +153,8 @@ def check_smoke_tests():
             failures.append(f"{label}: timed out after 300s")
             continue
         out = r.stdout + r.stderr
-        bad = [ln for ln in out.splitlines() if ln.startswith("FAIL ")]
+        bad = [ln for ln in out.splitlines()
+               if ln.startswith("FAIL ") or ln.startswith("FAILED") or ln.startswith("ERROR")]
         if bad:
             failures.append(f"{label}: {len(bad)} failing — " + "; ".join(b[:80] for b in bad[:3]))
         else:

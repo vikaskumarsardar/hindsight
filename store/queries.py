@@ -39,6 +39,8 @@ def blast_radius(conn, symbol_id, depth=4):
     """
     rows = conn.execute(
         f"MATCH path = (caller:Symbol)-[:CALLS*1..{int(depth)}]->(target:Symbol {{id: $id}}) "
+        # a CALLS cycle otherwise makes a symbol its own caller
+        "WHERE caller.id <> $id "
         "RETURN DISTINCT caller.id AS id, caller.name AS name, caller.file AS file, "
         "caller.line AS line, min(length(path)) AS hops "
         "ORDER BY hops, file", {"id": symbol_id}).fetchall()
@@ -77,7 +79,8 @@ def summary(conn):
     for label in ("File", "Symbol", "Test", "Commit"):
         out[label] = conn.execute(
             f"MATCH (n:{label}) RETURN count(n) AS n").single()["n"]
-    for rel in ("CALLS", "DEFINED_IN", "IMPORTS", "COVERS", "TOUCHED", "FIXES"):
+    for rel in ("CALLS", "DEFINED_IN", "IMPORTS", "COVERS", "TOUCHED",
+                "FIXES", "BROKE", "FIXED_BY"):
         out[rel] = conn.execute(
             f"MATCH ()-[r:{rel}]->() RETURN count(r) AS n").single()["n"]
     return out
