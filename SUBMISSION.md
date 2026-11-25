@@ -40,6 +40,48 @@ The split is not a preference. Relate's prebuilt Node binary needs glibc 2.39; t
 wheel is manylinux2014 (glibc 2.17) and runs much further back. That is a packaging-policy
 difference, measured and documented rather than assumed.
 
+## How the trust model is enforced, not just claimed
+
+Rules a reader has to take on faith are worth little, so three of them are machine-checked
+by `make gate` on every run:
+
+- **No Relate API may be used unless a test in `phase0/` actually exercises it.** VERIFIED.md
+  carries a machine-readable list; using anything outside it fails the build. Being
+  documented by the vendor does not count as evidence that it works here.
+- **No LLM client may be imported anywhere in the ingest path.** Graph edges come from the
+  TypeScript checker, coverage output and git — never from a model.
+- **Every evidence edge must carry a `confidence` property, checked in the store rather
+  than in the source text.** An earlier version of this check only grepped for the word
+  and passed while the loader silently discarded the property.
+
+## The embedded-database engineering
+
+Relate enforces a single-writer lease, so the MCP server opens the store read-only and an
+ingest can run while an agent keeps querying. That works **only for a directory store**: a
+single-file `.rl` returns `storage locked` to read-only readers too. We shipped `.rl`
+first, and the gate could not catch it because the lease smoke test asserted nothing and
+printed PASS unconditionally. Both are fixed, and a gate now pins the `.rl` behaviour so
+it cannot regress back into the served configuration.
+
+Re-ingest needed the same care. Symbol ids embed the declaration line and loading is
+`MERGE`-only, so re-running over an edited repo left every moved symbol behind at its old
+line, still answering queries. `make graph` now builds into a scratch store and swaps it
+in atomically, which also keeps a connected reader alive on the old directory.
+
+A 4-hop traversal over 11,373 nodes returns in about 70ms, and the whole graph builds in
+roughly 15 seconds.
+
+## Scope and limits
+
+- **TypeScript only.** Parsing is `ts-morph` over `.ts`/`.tsx`/`.mts`. A JavaScript
+  codebase produces an empty graph, not a partial one.
+- **Caller counts are a floor.** 28.1% of call sites resolve to an internal definition;
+  the rest go to dependencies or cannot be resolved by the checker (dynamic dispatch,
+  dependency injection, event emitters). Those are dropped rather than guessed, so the
+  graph under-reports rather than inventing. Every run prints the breakdown.
+- **`record_outcome` journals but does not yet fold back.** `scripts/watch.py` is what
+  currently produces `measured` edges, by observing real test runs.
+
 ## Challenges
 
 **Trust was the whole problem.** A graph is worth as much as its worst edge, and wrong

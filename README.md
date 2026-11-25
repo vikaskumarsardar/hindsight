@@ -58,6 +58,9 @@ Counting helpers as tests inflated the figure by a third.
 The whole graph of hono — 11,373 nodes, 25,403 relationships, 31k LOC of source and 1,500
 commits of history — builds in about 15 seconds and loads in under one.
 
+**TypeScript only.** Parsing is `ts-morph` over `.ts`, `.tsx` and `.mts`. Pointed at a
+JavaScript codebase it produces an empty graph rather than a partial one.
+
 **Read the caller count as a lower bound.** The parser resolves 28.1% of call sites to an
 internal definition; 15.2% go to dependencies, and 51.2% the TypeScript checker cannot
 resolve (dynamic dispatch, built-ins, type-only positions). Those are dropped rather than

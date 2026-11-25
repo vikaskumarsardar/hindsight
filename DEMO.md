@@ -58,13 +58,15 @@ fix 212c64f2  fix(context): revert PR #4707
 > hindsight watches a test actually go red and then green, that edge is labelled
 > *measured*. The graph never blurs the two."
 
-**1:42–1:50 — trust**
+**1:42–1:50 — trust, enforced**
 
-Screen: the store summary.
+Screen: `make gate` scrolling its checks, ending on `PASS`.
 
-> "Every edge comes from a deterministic tool — the TypeScript checker, coverage, git. No
-> language model ever guessed one. Unresolvable calls are dropped, not invented. The
-> numbers here are a floor, not a guess."
+> "Every edge comes from the TypeScript checker, coverage or git — never from a model.
+> That is not a promise, it is a build check: the gate fails if an LLM is imported into
+> the ingest path, if an evidence edge reaches the store without a confidence label, or if
+> any Relate API is used that no test actually exercises. Unresolvable calls are dropped,
+> so these numbers are a floor, not a guess."
 
 ---
 
