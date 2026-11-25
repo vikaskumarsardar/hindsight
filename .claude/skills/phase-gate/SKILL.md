@@ -47,7 +47,7 @@ Work through these in order. Do not skip ahead to the commit because the code lo
 Run the bundled script:
 
 ```bash
-python3 scripts/gate_checks.py
+make gate      # = python3 -I .claude/skills/phase-gate/scripts/gate_checks.py
 ```
 
 It verifies the things that must never be matters of opinion:

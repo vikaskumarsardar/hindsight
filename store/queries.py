@@ -5,23 +5,23 @@ row. That is the whole claim of this project, so these stay small and readable -
 Cypher sits next to the code that interprets its rows rather than in a constants file,
 because they change together.
 """
-import os, sys
+import os, sys, time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pylib"))
+_ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, os.path.join(_ROOT, "pylib"))
+sys.path.insert(0, _ROOT)
 import relate
+from schema import EDGE_SPEC, NODE_LABELS, is_test_path
 
 
-TEST_SUFFIXES = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx", ".test.mts")
+def open_store(path):
+    """Open a store for reading.
 
-
-def is_test_path(path):
-    return any((path or "").endswith(x) for x in TEST_SUFFIXES)
-
-
-def open_store(path, read_only=True):
-    """Readers open read-only: a second *writable* open is refused by the single-writer
-    lease (VERIFIED.md G8), so the MCP server and the ingester would otherwise fight."""
-    return relate.connect(path, read_only=read_only)
+    Always read-only: a second *writable* open is refused by the single-writer lease
+    (VERIFIED.md G8), so a writable handle here would fight the ingester. There is
+    deliberately no override -- writes go through ingest/load.py.
+    """
+    return relate.connect(path, read_only=True)
 
 
 def find_symbol(conn, name, file_hint=None):
@@ -70,7 +70,9 @@ def split_callers(rows):
 def tests_covering(conn, symbol_id, depth=4):
     """Tests that reach this symbol, directly or through the call graph.
 
-    Needs COVERS edges from a coverage run; returns empty until those are ingested.
+    COVERS edges are derived statically by ingest/coverage.py from the test's own resolved
+    call graph; there is no runtime-coverage importer. Returns empty until those are
+    ingested.
     """
     return conn.execute(
         f"MATCH (t:Test)-[:COVERS]->(s:Symbol)-[:CALLS*0..{int(depth)}]->(target:Symbol {{id: $id}}) "
@@ -96,30 +98,50 @@ def prior_breakages(conn, symbol_id, limit=10):
 
 def summary(conn):
     out = {}
-    for label in ("File", "Symbol", "Test", "Commit"):
+    # Driven by the schema, so a new node label or edge type is reported automatically.
+    for label in NODE_LABELS:
         out[label] = conn.execute(
             f"MATCH (n:{label}) RETURN count(n) AS n").single()["n"]
-    for rel in ("CALLS", "DEFINED_IN", "IMPORTS", "COVERS", "TOUCHED",
-                "FIXES", "BROKE", "FIXED_BY"):
+    for rel in EDGE_SPEC:
         out[rel] = conn.execute(
             f"MATCH ()-[r:{rel}]->() RETURN count(r) AS n").single()["n"]
     return out
 
 
-if __name__ == "__main__":
-    store = sys.argv[1] if len(sys.argv) > 1 else "./hono-store"
-    name = sys.argv[2] if len(sys.argv) > 2 else None
-    conn = open_store(store)
+USAGE = """usage: queries.py <store> [symbol] [file-hint]
 
+  <store>      path to a Relate store directory (e.g. ./hono-store)
+  [symbol]     a symbol name; omit for a summary of the store
+  [file-hint]  substring of the defining file, to disambiguate a repeated name
+"""
+
+
+def main(argv):
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    store = argv[1] if len(argv) > 1 else "./hono-store"
+    name = argv[2] if len(argv) > 2 else None
+    hint = argv[3] if len(argv) > 3 else None
+
+    conn = open_store(store)
+    try:
+        return _run(conn, store, name, hint)
+    finally:
+        conn.close()
+
+
+def _run(conn, store, name, hint):
     if not name:
         print(f"store {store}:")
         for k, v in summary(conn).items():
             print(f"  {k:12s} {int(v):,}")
-        raise SystemExit(0)
+        return 0
 
-    hits = find_symbol(conn, name, sys.argv[3] if len(sys.argv) > 3 else None)
+    hits = find_symbol(conn, name, hint)
     if not hits:
-        raise SystemExit(f"no symbol named {name!r}")
+        print(f"no symbol named {name!r}", file=sys.stderr)
+        return 1
     if len(hits) > 1:
         print(f"{len(hits)} symbols named {name!r}:")
         for h in hits:
@@ -127,14 +149,13 @@ if __name__ == "__main__":
         print(f"\nusing {hits[0]['file']}:{hits[0]['line']}\n")
     target = hits[0]
 
-    import time
     t0 = time.time()
     rows = blast_radius(conn, target["id"])
     ms = (time.time() - t0) * 1000
 
-    prod, tests = split_callers(rows)
+    prod, test_callers = split_callers(rows)
     print(f"blast radius of {target['name']}  ({target['file']}:{target['line']})")
-    print(f"  {len(prod)} production callers · {len(tests)} tests will exercise it "
+    print(f"  {len(prod)} production callers · {len(test_callers)} tests will exercise it "
           f"· {ms:.1f}ms\n")
     by_hop = {}
     for r in prod:
@@ -146,8 +167,9 @@ if __name__ == "__main__":
         if len(by_hop[hop]) > 8:
             print(f"      … {len(by_hop[hop]) - 8} more")
 
-    tests = tests_covering(conn, target["id"])
-    print(f"\n  tests reaching it: {len(tests)}" + ("  (no COVERS edges ingested yet)" if not tests else ""))
+    covering = tests_covering(conn, target["id"])
+    print(f"\n  tests reaching it: {len(covering)}"
+          + ("  (no COVERS edges ingested yet)" if not covering else ""))
 
     prior = prior_breakages(conn, target["id"])
     print(f"\n  prior breakages in {target['file']}: {len(prior)}"
@@ -156,4 +178,8 @@ if __name__ == "__main__":
         print(f"      fix {r['fixSha']}  {str(r['fixSubject'])[:62]}")
         print(f"        ^ suspect {r['suspectSha']}  {str(r['suspectSubject'])[:52]}")
         print(f"          {r['gapDays']}d apart · {r['confidence']} · {r['basis']}")
-    conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

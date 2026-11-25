@@ -12,10 +12,11 @@ during `make graph`. Both modes were measured; see VERIFIED.md. Point HINDSIGHT_
 a directory store.
 
 That leaves write-back with nowhere to go, so `record_outcome` appends to a JSONL journal
-instead of writing to the graph. It is the simplest thing that respects the lease, it is
-crash-safe (append-only), and the journal folds into the graph on the next ingest. The
-alternative -- having the server own all writes -- would mean stopping the agent to
-re-parse the repo, which is exactly backwards for a tool meant to run all day.
+instead of writing to the graph. It is the simplest thing that respects the lease and it
+is crash-safe (append-only). NOTHING READS THE JOURNAL BACK YET -- folding it in is future
+work; `scripts/watch.py` is what currently produces measured edges, by observing real test
+runs. The alternative -- having the server own all writes -- would mean stopping the agent
+to re-parse the repo, which is exactly backwards for a tool meant to run all day.
 
 NOTE: this package is deliberately NOT called `mcp`; that would shadow the installed SDK.
 """
@@ -46,7 +47,7 @@ server = MCPServer(
 def _conn():
     """One read-only connection per call. Relate is in-process, so opening is cheap, and
     a fresh handle means a crashed call cannot poison later ones."""
-    return queries.open_store(STORE, read_only=True)
+    return queries.open_store(STORE)
 
 
 def _resolve(conn, symbol, file_hint=None):
@@ -103,9 +104,11 @@ def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
 def tests_covering(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
     """Which tests reach this symbol, directly or through the call graph.
 
-    Answers "what should I run?" without running anything. Check `confidence`: "static"
-    means the test's call graph reaches the symbol; "measured" means a coverage run
-    observed it execute.
+    Answers "what should I run?" without running anything.
+
+    Every COVERS edge is `static`: the test's resolved call graph reaches the symbol. That
+    is measured from the code, not guessed -- but it is a weaker claim than "a coverage
+    run observed this line execute", and no runtime-coverage importer exists.
     """
     conn = _conn()
     try:
@@ -154,8 +157,9 @@ def record_outcome(symbol: str, outcome: str, detail: str = "", file_hint: str =
     """Record what actually happened after a change -- "broke", "fixed" or "verified".
 
     Appended to a journal rather than written to the graph, because the graph is held
-    read-only here (see the module docstring). The next ingest folds these in as MEASURED
-    evidence, which is what makes them worth more than the mined heuristics.
+    read-only here (see the module docstring). The journal is not yet read back into the
+    graph; it is a record for a human, and an agent's self-report would in any case be a
+    claim rather than a measurement.
     """
     if outcome not in ("broke", "fixed", "verified"):
         return {"error": "outcome must be one of: broke, fixed, verified"}
@@ -163,7 +167,9 @@ def record_outcome(symbol: str, outcome: str, detail: str = "", file_hint: str =
         "ts": datetime.now(timezone.utc).isoformat(),
         "symbol": symbol, "fileHint": file_hint,
         "outcome": outcome, "detail": detail[:2000],
-        "confidence": "measured",
+        # Deliberately NOT "confidence": an agent saying a change worked is a self-report,
+        # not an observation. Only scripts/watch.py, which runs the suite, writes measured.
+        "selfReported": True,
     }
     with open(JOURNAL, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")

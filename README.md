@@ -22,20 +22,25 @@ codebase:
 $ make query SYM=splitPath FILE=src/utils/url.ts
 
 blast radius of splitPath  (src/utils/url.ts:8)
-  13 production callers · 140 tests will exercise it · 60.7ms
+  13 production callers · 140 tests will exercise it · 64.3ms
 
-  1 hop — search              src/router/trie-router/node.ts:86
-          splitRoutingPath    src/utils/url.ts:16
-  2 hops — match              src/router/trie-router/router.ts:15
-           insert             src/router/trie-router/node.ts:28
-           basePath           src/helper/route/index.ts:107
-           getPathPrefixLength  src/utils/mount.ts:14
-  3 hops — add                src/router/trie-router/router.ts:9
-           methodNotAllowed   src/middleware/method-not-allowed/index.ts:64
-           except             src/middleware/combine/index.ts:174
-           createMountedRequest  src/utils/mount.ts:53
-  4 hops — defaultReplaceRequest  src/hono-base.ts:386
-           conditions         src/middleware/combine/index.ts:163
+  1 hop — 2 production callers
+      src/router/trie-router/node.ts:86  search
+      src/utils/url.ts:16  splitRoutingPath
+  2 hops — 4 production callers
+      src/helper/route/index.ts:107  basePath
+      src/router/trie-router/node.ts:28  insert
+      src/router/trie-router/router.ts:15  match
+      src/utils/mount.ts:14  getPathPrefixLength
+  3 hops — 4 production callers
+      src/middleware/combine/index.ts:174  except
+      src/middleware/method-not-allowed/index.ts:64  methodNotAllowed
+      src/router/trie-router/router.ts:9  add
+      src/utils/mount.ts:53  createMountedRequest
+  4 hops — 3 production callers
+      src/hono-base.ts:386  defaultReplaceRequest
+      src/middleware/combine/index.ts:163  conditions
+      src/middleware/mount/index.ts:22  defaultReplaceRequest
 ```
 
 A string-splitting utility, and changing it reaches the router, three middlewares and
@@ -118,12 +123,12 @@ would make every MCP call fail while an ingest is running.
 ## Use it from a coding agent
 
 hindsight ships an MCP server. `.mcp.json` wires it into Claude Code; point
-`HINDSIGHT_STORE` at your `.rl` file.
+`HINDSIGHT_STORE` at your store **directory** (not a `.rl` file — see the lease note below).
 
 | Tool | Answers |
 |---|---|
 | `blast_radius(symbol, file_hint?, depth?)` | what breaks if I change this |
-| `tests_covering(symbol, file_hint?)` | which named tests reach it |
+| `tests_covering(symbol, file_hint?)` | which named tests reach it (all `static`) |
 | `prior_breakages(symbol, file_hint?)` | has this broken before, and what fixed it |
 | `record_outcome(symbol, outcome, detail?)` | log what actually happened |
 | `graph_summary()` | what is in the store |

@@ -65,6 +65,26 @@ distinct declarations — and the surviving node inherited every discarded decla
 outgoing calls. Two classes in one file each defining `read()` would report each other's
 callers. Those are wrong edges, and a wrong edge is worse than a missing one.
 
+## The test-callback naming contract
+
+`parser/parse.mjs` names an anonymous test callback after its title, as `"<fn> <title>"` —
+so `it("splits a path", () => {...})` becomes the symbol `it splits a path`. Without this
+the callback has no name, every call made inside a test body is dropped, and `COVERS`
+describes fixtures instead of tests.
+
+`ingest/coverage.py` then recognises a Test by that prefix. **The two lists must stay in
+sync across the language boundary:**
+
+| Side | Constant | Contains |
+|---|---|---|
+| `parser/parse.mjs` | `TEST_FNS` | `it`, `test`, `describe`, `bench`, `suite`, `fit`, `xit` |
+| `schema.py` | `TEST_CALLBACK_PREFIXES` | `it `, `test `, `bench `, `fit `, `xit ` |
+
+The parser's list is deliberately wider: `describe` and `suite` are valid *enclosing
+symbols* (calls inside them need an owner) but are grouping blocks, not tests, so they are
+excluded on the Python side. Editing either list without the other silently changes the
+test counts.
+
 ## Rules
 
 - **Every edge endpoint must exist in `nodes`.** The ingester validates this and refuses a

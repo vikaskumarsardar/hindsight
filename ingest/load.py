@@ -7,8 +7,13 @@ instead of duplicating.
 """
 import json, os, sys, time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pylib"))
+# python3 -I ignores PYTHONPATH (deliberate: deps live in ./pylib, and -I also keeps the
+# cwd off sys.path), so each entry point adds the paths it needs itself.
+_ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, os.path.join(_ROOT, "pylib"))
+sys.path.insert(0, _ROOT)
 import relate
+from schema import EDGE_SPEC, NODE_LABELS
 
 BATCH = 10000
 
@@ -28,20 +33,7 @@ NODE_CYPHER = {
                "c.isRevert = coalesce(r.isRevert, c.isRevert)"),
 }
 
-# Endpoint labels are pinned per edge type so MERGE cannot invent a node of the wrong
-# label when a fact file is malformed.
-EDGE_SPEC = {
-    "CALLS":      ("Symbol", "Symbol"),
-    "DEFINED_IN": ("Symbol", "File"),
-    "IMPORTS":    ("File",   "File"),
-    "COVERS":     ("Test",   "Symbol"),
-    "TOUCHED":    ("Commit", "File"),
-    "FIXES":      ("Commit", "Commit"),
-    # Track B, measured from observed test runs -- a different epistemic class from
-    # FIXES, which is mined from commit messages. Separate types keep them legible.
-    "BROKE":      ("Commit", "Test"),
-    "FIXED_BY":   ("Test",   "Commit"),
-}
+
 
 
 def batches(seq, n=BATCH):
@@ -82,7 +74,8 @@ def validate(facts):
 
 
 def load(facts_path, store):
-    facts = json.load(open(facts_path, encoding="utf-8"))
+    with open(facts_path, encoding="utf-8") as fh:
+        facts = json.load(fh)
     n_ids = validate(facts)
 
     conn = relate.connect(store)
@@ -93,7 +86,7 @@ def load(facts_path, store):
 
 
 def _load(conn, facts, store, n_ids):
-    for label in ("File", "Symbol", "Test", "Commit"):
+    for label in NODE_LABELS:
         # IF NOT EXISTS keeps the loader re-runnable: several fact files load into
         # one store, and a bare CREATE INDEX throws IndexAlreadyExists on the second.
         conn.execute(f"CREATE INDEX IF NOT EXISTS FOR (n:{label}) ON (n.id)")
@@ -158,19 +151,30 @@ def _load(conn, facts, store, n_ids):
     rels = conn.execute(
         "MATCH ()-[r]->() RETURN count(r) AS rels").single()["rels"]
 
-    src = facts.get("source", {})
+    # Return the numbers; printing is the CLI's job. A library caller -- folding the
+    # outcomes journal back in, for instance -- needs the counts, not stdout.
+    return {
+        "source": facts.get("source", {}),
+        "inputNodes": n_ids,
+        "inputEdges": len(facts["edges"]),
+        "written": written,
+        "storeNodes": int(counts),
+        "storeRels": int(rels),
+        "nodeSeconds": round(t_nodes, 2),
+        "edgeSeconds": round(t_edges, 2),
+    }
+
+
+def _report(store, r):
+    src = r["source"]
     print(f"loaded {src.get('repo', '?')}@{src.get('commit', '?')} -> {store}")
-    print(f"  input: {n_ids} unique node ids, {len(facts['edges'])} edges")
-    print(f"  written: {json.dumps(written)}")
-    print(f"  store now holds {nodes_fmt(counts)} nodes / {nodes_fmt(rels)} relationships")
-    print(f"  nodes {t_nodes:.2f}s · edges {t_edges:.2f}s")
-
-
-def nodes_fmt(v):
-    return f"{int(v):,}"
+    print(f"  input: {r['inputNodes']} unique node ids, {r['inputEdges']} edges")
+    print(f"  written: {json.dumps(r['written'])}")
+    print(f"  store now holds {r['storeNodes']:,} nodes / {r['storeRels']:,} relationships")
+    print(f"  nodes {r['nodeSeconds']:.2f}s · edges {r['edgeSeconds']:.2f}s")
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         raise SystemExit("usage: python3 ingest/load.py <facts.json> <store>")
-    load(sys.argv[1], sys.argv[2])
+    _report(sys.argv[2], load(sys.argv[1], sys.argv[2]))

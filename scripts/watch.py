@@ -16,6 +16,10 @@ import hashlib, json, os, subprocess, sys, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, ROOT)
+from ingest.history import git            # checked exit status + core.quotePath=false
+from schema import write_facts
+
 STATE = os.path.join(ROOT, ".hindsight-watch.json")
 OUT = os.path.join(ROOT, "out-watch.json")
 
@@ -30,12 +34,9 @@ def current_state():
 
     Returns (node_id, sha, label, dirty).
     """
-    sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
-                         capture_output=True, text=True).stdout.strip() or "unknown"
-    diff = subprocess.run(["git", "diff", "HEAD"], cwd=ROOT,
-                          capture_output=True, text=True, errors="replace").stdout
-    status = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
-                            capture_output=True, text=True, errors="replace").stdout
+    sha = git(ROOT, "rev-parse", "--short", "HEAD").strip()
+    diff = git(ROOT, "diff", "HEAD")
+    status = git(ROOT, "status", "--porcelain")
     if not (diff.strip() or status.strip()):
         return f"commit:{sha}", sha, commit_subject(sha), False
     tree = hashlib.sha1((diff + status).encode("utf-8", "replace")).hexdigest()[:8]
@@ -44,9 +45,7 @@ def current_state():
 
 
 def commit_subject(sha):
-    r = subprocess.run(["git", "log", "-1", "--pretty=%s", sha], cwd=ROOT,
-                       capture_output=True, text=True)
-    return r.stdout.strip() or "(uncommitted working tree)"
+    return git(ROOT, "log", "-1", "--pretty=%s", sha).strip() or "(uncommitted working tree)"
 
 
 def run_suite():
@@ -74,16 +73,19 @@ def run_suite():
             super().addSkip(test, reason)      # skipped tests carry no signal
 
     Collector.outcomes = {}
-    runner = unittest.TextTestRunner(resultclass=Collector, verbosity=0,
-                                     stream=open(os.devnull, "w"))
-    runner.run(suite)
+    with open(os.devnull, "w") as devnull:
+        unittest.TextTestRunner(resultclass=Collector, verbosity=0,
+                                stream=devnull).run(suite)
     return dict(Collector.outcomes)
 
 
 def load_state():
     if os.path.exists(STATE):
-        with open(STATE, encoding="utf-8") as fh:
-            return json.load(fh)
+        try:
+            with open(STATE, encoding="utf-8") as fh:
+                return json.load(fh)
+        except json.JSONDecodeError:
+            pass        # a corrupt state file must not stop a run; start a new baseline
     return {"runs": [], "last": {}}
 
 
@@ -96,8 +98,7 @@ def diff_to_facts(prev, now, state):
     # here can never overwrite the genuine values history.py recorded.
     props = {"sha": sha, "subject": label}
     if not dirty:
-        props["ts"] = int(subprocess.run(["git", "log", "-1", "--pretty=%ct", sha], cwd=ROOT,
-                                         capture_output=True, text=True).stdout.strip() or 0)
+        props["ts"] = int(git(ROOT, "log", "-1", "--pretty=%ct", sha).strip() or 0)
     nodes[cid] = {"kind": "Commit", "id": cid, "props": props}
 
     for test_id, outcome in now.items():
@@ -154,11 +155,8 @@ def main():
         merged_edges = prev_edges + [
             e for e in edges
             if (e["type"], e["from"], e["to"], e["props"].get("observedAt")) not in seen]
-        json.dump({"version": 1,
-                   "source": {"repo": "hindsight", "commit": sha, "dirty": dirty,
-                              "generator": "scripts/watch.py@0.1.0"},
-                   "nodes": list(merged_nodes.values()), "edges": merged_edges},
-                  open(OUT, "w", encoding="utf-8"), indent=1)
+        write_facts(OUT, {"repo": "hindsight", "commit": sha, "dirty": dirty},
+                    list(merged_nodes.values()), merged_edges, "scripts/watch.py@0.1.0")
         print(f"watch: +{len(edges)} measured edge(s), {len(merged_edges)} total -> {OUT}")
     else:
         print("watch: no state changes to record")
@@ -166,7 +164,8 @@ def main():
     state["last"] = now
     state["runs"] = (state.get("runs", []) + [{"sha": cid, "ts": int(time.time()),
                                                "pass": passed, "fail": len(now) - passed}])[-50:]
-    json.dump(state, open(STATE, "w", encoding="utf-8"), indent=1)
+    with open(STATE, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=1)
     return 0
 
 

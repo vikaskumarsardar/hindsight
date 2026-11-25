@@ -6,13 +6,15 @@ can least afford, so the edge cases matter more than the happy paths.
 
 Run: python3 -I tests/test_ingest.py
 """
-import json, os, sys, tempfile, unittest
+import json, os, shutil, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "pylib"))
 
 from ingest import causal, coverage, load
+from store import queries
+import schema
 
 
 def commit(sha, ts, subject, conventional="", revert=False):
@@ -183,7 +185,6 @@ class ConfidenceIsStickyWhenMeasured(unittest.TestCase):
     """
 
     def setUp(self):
-        import tempfile, shutil
         self.dir = tempfile.mkdtemp()
         self.store = os.path.join(self.dir, "s")
         self.addCleanup(shutil.rmtree, self.dir, True)
@@ -220,6 +221,80 @@ class ConfidenceIsStickyWhenMeasured(unittest.TestCase):
                 json.dump(self.facts(conf), fh)
             load.load(path, self.store)
         self.assertEqual(self.stored_confidence(), "measured")
+
+
+class CallerSplit(unittest.TestCase):
+    """The headline "N production callers - M tests will exercise it" split.
+
+    Production callers are what a human must think about; test callers are what will
+    catch them. Mixing the two buries the first in the second, so the predicate behind
+    the split is worth pinning.
+    """
+
+    def row(self, file):
+        return {"id": f"sym:{file}#f@1", "name": "f", "file": file, "line": 1, "hops": 1}
+
+    def test_splits_tests_from_production(self):
+        rows = [self.row("src/a.ts"), self.row("src/a.test.ts"),
+                self.row("src/b.spec.tsx"), self.row("src/c.mts")]
+        prod, tests = queries.split_callers(rows)
+        self.assertEqual([r["file"] for r in prod], ["src/a.ts", "src/c.mts"])
+        self.assertEqual(len(tests), 2)
+
+    def test_every_suffix_the_ingester_uses_is_recognised_at_query_time(self):
+        """These two layers must agree: ingest decides what becomes a Test node, the
+        query layer decides what counts as production. One shared list, one test."""
+        for suffix in schema.TEST_SUFFIXES:
+            self.assertTrue(schema.is_test_path("src/thing" + suffix), suffix)
+        self.assertFalse(schema.is_test_path("src/testing.ts"))   # not a test file
+        self.assertFalse(schema.is_test_path("src/contest.ts"))
+        self.assertFalse(schema.is_test_path(""))
+        self.assertFalse(schema.is_test_path(None))
+
+
+class WatchStateMachine(unittest.TestCase):
+    """scripts/watch.py produces the only `measured` edges in the graph."""
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+        import watch
+        self.watch = watch
+        self.state = ("worktree:abc+1111", "abc", "uncommitted work on abc", True)
+
+    def facts(self, prev, now):
+        return self.watch.diff_to_facts(prev, now, self.state)
+
+    def test_green_to_red_is_a_break(self):
+        _, edges = self.facts({"t.a": "pass"}, {"t.a": "fail"})
+        self.assertEqual([e["type"] for e in edges], ["BROKE"])
+        self.assertEqual(edges[0]["props"]["confidence"], "measured")
+
+    def test_red_to_green_is_a_fix(self):
+        _, edges = self.facts({"t.a": "fail"}, {"t.a": "pass"})
+        self.assertEqual([e["type"] for e in edges], ["FIXED_BY"])
+
+    def test_unchanged_results_record_nothing(self):
+        for state in ("pass", "fail"):
+            self.assertEqual(self.facts({"t.a": state}, {"t.a": state})[1], [])
+
+    def test_a_newly_added_test_is_not_a_break(self):
+        """A test that did not exist before has no previous state to differ from.
+        Treating its first red as a break would blame the commit that introduced it."""
+        self.assertEqual(self.facts({}, {"t.new": "fail"})[1], [])
+
+    def test_a_deleted_test_records_nothing(self):
+        self.assertEqual(self.facts({"t.gone": "pass"}, {})[1], [])
+
+    def test_empty_suite_records_nothing(self):
+        self.assertEqual(self.facts({}, {})[1], [])
+
+    def test_uncommitted_work_omits_invented_commit_metadata(self):
+        """A dirty tree has no author timestamp. Inventing one would clobber the real
+        value history.py recorded for that sha, and prior_breakages orders by it."""
+        nodes, _ = self.facts({"t.a": "pass"}, {"t.a": "fail"})
+        commit = next(n for n in nodes if n["kind"] == "Commit")
+        self.assertNotIn("ts", commit["props"])
+        self.assertNotIn("conventional", commit["props"])
 
 
 if __name__ == "__main__":

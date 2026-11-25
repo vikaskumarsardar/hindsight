@@ -16,22 +16,14 @@ a flag. If runtime coverage is wanted later, it needs per-test attribution
 """
 import json, os, sys
 
-TEST_RE = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx", ".test.mts")
-# Test callbacks are named "<fn> <title>" by the parser, e.g. `it renders a header`.
-# `describe`/`suite` are grouping blocks, not tests: counting them inflated the test
-# count by 264 of 2,538 on hono and merged a describe's COVERS set into an it's whenever
-# they shared a title. The parser still names them -- they are valid enclosing symbols --
-# they just are not Tests.
-TEST_FNS = ("it ", "test ", "bench ", "fit ", "xit ")
-
-
-def is_test_file(path):
-    return any(path.endswith(ext) for ext in TEST_RE)
-
+_ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, _ROOT)
+from schema import TEST_CALLBACK_PREFIXES, is_test_path, write_facts
 
 def is_test_symbol(props):
     """A named test callback, as opposed to a helper that merely lives in a test file."""
-    return is_test_file(props.get("file", "")) and props.get("name", "").startswith(TEST_FNS)
+    return (is_test_path(props.get("file", ""))
+            and props.get("name", "").startswith(TEST_CALLBACK_PREFIXES))
 
 
 def static_covers(facts):
@@ -50,7 +42,7 @@ def static_covers(facts):
         src, dst = sym.get(e["from"]), sym.get(e["to"])
         if not src or not dst:
             continue
-        if not is_test_symbol(src) or is_test_file(dst.get("file", "")):
+        if not is_test_symbol(src) or is_test_path(dst.get("file", "")):
             continue                      # only named test -> production edges count
 
         title = src["name"].split(" ", 1)[1] if " " in src["name"] else src["name"]
@@ -74,17 +66,14 @@ def static_covers(facts):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         raise SystemExit("usage: python3 ingest/coverage.py <facts.json> <out.json>")
-    facts = json.load(open(sys.argv[1], encoding="utf-8"))
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        facts = json.load(fh)
     test_nodes, edges = static_covers(facts)
 
     # Edge endpoints must exist in the same facts file -- load.py refuses danglers.
     referenced = {e["to"] for e in edges}
     carried = [n for n in facts["nodes"] if n["id"] in referenced]
 
-    json.dump({
-        "version": 1,
-        "source": dict(facts["source"], generator="ingest/coverage.py@0.2.0:static"),
-        "nodes": test_nodes + carried,
-        "edges": edges,
-    }, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+    write_facts(sys.argv[2], facts["source"], test_nodes + carried, edges,
+                "ingest/coverage.py@0.2.0:static")
     print(f"static coverage: {len(test_nodes)} tests, {len(edges)} COVERS edges -> {sys.argv[2]}")

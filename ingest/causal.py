@@ -19,6 +19,10 @@ to universal, so `fix:` is a dense, cheap signal. hono alone yields 524 fix comm
 import json, os, sys
 from collections import defaultdict
 
+_ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, _ROOT)
+from schema import write_facts
+
 # A fix landing years after the suspect commit says nothing useful about causality --
 # the file simply changed hands. 180 days is generous for "this is still the same code".
 MAX_GAP_DAYS = 180
@@ -92,14 +96,10 @@ def mine(history_facts):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         raise SystemExit("usage: python3 ingest/causal.py <history.json> <out.json>")
-    history = json.load(open(sys.argv[1], encoding="utf-8"))
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        history = json.load(fh)
     nodes, edges = mine(history)
-
-    json.dump({
-        "version": 1,
-        "source": dict(history["source"], generator="ingest/causal.py@0.1.0"),
-        "nodes": nodes, "edges": edges,
-    }, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+    write_facts(sys.argv[2], history["source"], nodes, edges, "ingest/causal.py@0.1.0")
 
     by_basis = {}
     for e in edges:

@@ -13,6 +13,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 # Source the project writes. phase0/ is excluded: those smoke tests are the evidence
 # VERIFIED.md cites, so they are allowed to probe API surface nothing has cited yet.
 SOURCE_DIRS = ["parser", "ingest", "store", "agent", "scripts"]
+SOURCE_FILES = ["schema.py"]
 CODE_EXT = (".py", ".mjs", ".js", ".ts", ".mts")
 
 # Distinctly-Relate API surface. Generic names (close, commit) are included because
@@ -33,6 +34,10 @@ failures, notes = [], []
 
 
 def source_files():
+    for f in SOURCE_FILES:
+        full = os.path.join(ROOT, f)
+        if os.path.isfile(full):
+            yield full
     for d in SOURCE_DIRS:
         full = os.path.join(ROOT, d)
         if not os.path.isdir(full):
@@ -158,6 +163,12 @@ def check_smoke_tests():
         out = r.stdout + r.stderr
         bad = [ln for ln in out.splitlines()
                if ln.startswith("FAIL ") or ln.startswith("FAILED") or ln.startswith("ERROR")]
+        if r.returncode != 0 and not bad:
+            # A suite that crashes before printing prints no FAIL line. Grepping stdout
+            # alone reported `ok ... ran` for a module that could not even be imported.
+            tail = " | ".join(out.strip().splitlines()[-2:])[:160] or f"exit {r.returncode}"
+            failures.append(f"{label}: exited {r.returncode} without running — {tail}")
+            continue
         if bad:
             failures.append(f"{label}: {len(bad)} failing — " + "; ".join(b[:80] for b in bad[:3]))
         else:

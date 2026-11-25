@@ -110,7 +110,7 @@ All seven gates pass. Evidence in `phase0/`, findings in VERIFIED.md.
 
 ---
 
-### Phase 1 — The static graph · Days 2–5 (Nov 26–29)
+### ✅ Phase 1 — The static graph · **COMPLETE**
 
 **Two target repos, not one** — you have no existing project, so this replaces it:
 
@@ -134,11 +134,11 @@ commits, which is what Phase 2 mines. The profiling script was deleted once the 
 was made — its output is this table.
 
 Build:
-- [ ] `parser/` (Node, ts-morph) — symbols, `CALLS` via `findReferences()`, imports → `facts.json`
-- [ ] `ingest/history.py` — `git log --numstat` → `Commit`, `TOUCHED`
-- [ ] `ingest/coverage.py` — c8/vitest Istanbul JSON → `Test`, `COVERS`
-- [ ] `ingest/load.py` — batched `UNWIND` writer, built strictly from VERIFIED.md
-- [ ] `store/queries.py` — the three money queries
+- [x] `parser/` (Node, ts-morph) — symbols, `CALLS` via `findReferences()`, imports → `facts.json`
+- [x] `ingest/history.py` — `git log --numstat` → `Commit`, `TOUCHED`
+- [x] `ingest/coverage.py` — c8/vitest Istanbul JSON → `Test`, `COVERS`
+- [x] `ingest/load.py` — batched `UNWIND` writer, built strictly from VERIFIED.md
+- [x] `store/queries.py` — the three money queries
 
 **Exit gate:** pick one symbol, compute its blast radius *by hand*, confirm the query
 agrees. Disagreement means the parser is wrong — fix before Phase 2. Two of three money
@@ -148,7 +148,7 @@ queries working from the CLI by Nov 29.
 
 ---
 
-### Phase 2 — The causal layer · Days 6–9 (Nov 30 – Dec 3)
+### ✅ Phase 2 — The causal layer · **COMPLETE** (Track A mined, Track B observing)
 
 The differentiator. Two tracks; **both now matter**, because Target B is too young alone.
 
@@ -156,10 +156,10 @@ The differentiator. Two tracks; **both now matter**, because Target B is too you
 Conventional commits are near-universal in the TS ecosystem. A `fix:` commit touching
 symbol X, preceded by the last commit that touched X, is a mineable break/fix pair.
 Combined with reverts, this yields historical causal edges without replaying test suites.
-- [ ] Miner over Target A → `BROKE` / `FIXED_BY` with `confidence: "heuristic"`
+- [x] Miner over Target A → `BROKE` / `FIXED_BY` with `confidence: "heuristic"`
 
 **Track B — live capture on hindsight itself.**
-- [ ] Test-run wrapper writing edges with `confidence: "measured"`, running from Nov 30
+- [x] Test-run wrapper writing edges with `confidence: "measured"`, running from Nov 30
 
 **Exit gate:** one real end-to-end "this broke before, here's the fix" chain, on screen.
 
@@ -169,16 +169,16 @@ Combined with reverts, this yields historical causal edges without replaying tes
 
 ---
 
-### Phase 3 — Agent surface · Days 10–12 (Dec 4–6)
+### ✅ Phase 3 — Agent surface · **COMPLETE**
 
 Relate ships its own MCP server (`relate serve --mcp 7475`), so you build only the
 *semantic* tools, not MCP plumbing.
 
-- [ ] `blast_radius(symbol)` → transitive callers + affected tests
-- [ ] `tests_covering(symbol)` → 3-hop traversal
-- [ ] `prior_breakages(symbol)` → the causal chain
-- [ ] `record_outcome(...)` → write-back (**needs a separate writer path — see lease constraint**)
-- [ ] Wired into Claude Code, confirmed working
+- [x] `blast_radius(symbol)` → transitive callers + affected tests
+- [x] `tests_covering(symbol)` → 3-hop traversal
+- [x] `prior_breakages(symbol)` → the causal chain
+- [x] `record_outcome(...)` → write-back (**needs a separate writer path — see lease constraint**)
+- [x] Wired into Claude Code, confirmed working
 
 Then **use it daily**. It generates the store judges inspect, and surfaces bugs no test will.
 
@@ -187,13 +187,13 @@ result. Record your screen from here on — your demo footage lives in these ses
 
 ---
 
-### Phase 4 — Proof and packaging · Days 13–15 (Dec 7–9)
+### ◐ Phase 4 — Proof and packaging · **IN PROGRESS** (video outstanding)
 
 **Budget a full day for the video.** Worth more than any feature you'd build instead.
 
 - [ ] **The catch (Day 13).** A real change where the tool predicted the fallout, verified
       by running the tests. Don't stage a fake.
-- [ ] **README (Day 14).** Stranger running in 5 minutes. Test in a **fresh container**.
+- [x] **README (Day 14).** Stranger running in 5 minutes. Test in a **fresh container**.
       Document the glibc/platform matrix so judges on any machine succeed.
 - [ ] **Video, 1–2 min (Day 14–15).** Scripted:
       0:00 problem · 0:20 what it is · 0:35 three money queries + the catch · 1:35 the graph
@@ -257,9 +257,9 @@ An entry with those four and nothing else beats a feature-rich entry missing one
 | Day | Date | Phase | Milestone |
 |---|---|---|---|
 | 1 | Wed Nov 25 | 0 | ✅ **All gates green · VERIFIED.md complete** |
-| 2–5 | Thu Nov 26 – Sun Nov 29 | 1 | Static graph · 2 of 3 money queries |
-| 6–9 | Mon Nov 30 – Thu Dec 3 | 2 | Causal layer · one real break/fix chain |
-| 10–12 | Fri Dec 4 – Sun Dec 6 | 3 | MCP server live · dogfooding starts |
+| 2–5 | Thu Nov 26 – Sun Nov 29 | 1 | ✅ Static graph · all 3 money queries |
+| 6–9 | Mon Nov 30 – Thu Dec 3 | 2 | ✅ Causal layer · 624 mined + measured pairs |
+| 10–12 | Fri Dec 4 – Sun Dec 6 | 3 | ✅ MCP server live, 5 tools |
 | 13–15 | Mon Dec 7 – Wed Dec 9 | 4 | The catch · README · video |
 | 15 | Thu Dec 10 | 5 | **SUBMIT** |
 | 16 | Fri Dec 11 | — | Public-vote outreach · deadline 6PM PT |

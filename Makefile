@@ -6,7 +6,8 @@
 TARGETS ?= .targets
 REPO    ?= $(TARGETS)/hono
 STORE   ?= ./hono-store
-NAME    ?= $(notdir $(basename $(STORE)))
+# facts files are named after the repo, not the store
+NAME    ?= $(notdir $(REPO))
 PY      := python3 -I
 
 # A DIRECTORY store, not a single .rl file. Relate allows concurrent read-only readers

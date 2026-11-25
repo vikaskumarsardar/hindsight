@@ -31,7 +31,7 @@ mention it.
 
 ## How we built it
 
-Relate runs embedded, so the graph is a single `.rl` file with no server. Node and
+Relate runs embedded, so the graph is just files on disk with no server. (A directory store, not a single `.rl` file: only the directory mode accepts read-only readers while an ingest writes.) Node and
 `ts-morph` do the parsing, because TypeScript's checker resolves *symbols* rather than
 matching names — two functions sharing a name become different nodes, and an unresolvable
 call is dropped rather than guessed. Python owns the store and the MCP server.

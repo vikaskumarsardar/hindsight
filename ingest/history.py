@@ -9,7 +9,11 @@ days those ranges have drifted, so a Commit->Symbol edge would be a guess dresse
 measurement. Symbol-level attribution is derived at query time through the file, which is
 honest about what git actually knows.
 """
-import json, os, re, subprocess, sys
+import os, re, subprocess, sys
+
+_ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, _ROOT)
+from schema import write_facts
 
 CONVENTIONAL = re.compile(
     r"^(?P<type>feat|fix|refactor|perf|chore|docs|test|build|ci|style|revert)"
@@ -19,7 +23,7 @@ CODE_EXT = (".ts", ".tsx", ".mts")
 SEP = "\x1e"
 
 
-def git(repo, *args, check=True):
+def git(repo, *args):
     """Run git, and by default fail loudly.
 
     The old version ignored the exit status, so pointing this at a directory that is not
@@ -32,7 +36,7 @@ def git(repo, *args, check=True):
     """
     r = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=repo,
                        capture_output=True, text=True, errors="replace")
-    if check and r.returncode != 0:
+    if r.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} failed in {repo}: "
                          f"{r.stderr.strip()[:200] or 'exit ' + str(r.returncode)}")
     return r.stdout
@@ -87,16 +91,10 @@ if __name__ == "__main__":
 
     nodes, edges = mine(repo, limit)
     commits = [n for n in nodes if n["kind"] == "Commit"]
-    facts = {
-        "version": 1,
-        "source": {
-            "repo": os.path.basename(os.path.abspath(repo)), "path": os.path.abspath(repo),
-            "commit": git(repo, "rev-parse", "--short", "HEAD").strip(),
-            "generator": "ingest/history.py@0.1.0",
-        },
-        "nodes": nodes, "edges": edges,
-    }
-    json.dump(facts, open(out, "w", encoding="utf-8"), indent=1)
+    write_facts(out, {
+        "repo": os.path.basename(os.path.abspath(repo)), "path": os.path.abspath(repo),
+        "commit": git(repo, "rev-parse", "--short", "HEAD").strip(),
+    }, nodes, edges, "ingest/history.py@0.1.0")
 
     by_type = {}
     for c in commits:

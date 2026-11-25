@@ -247,10 +247,13 @@ Node must use the native binding.
 
 ## Open questions
 
-- [ ] G7: bulk load throughput and 4-hop latency at ~50k nodes / 150k edges (needs native lib)
-- [ ] G2: single-file `.rl` persistence round-trip (needs native lib)
-- [ ] Does `Database`/`Connection` expose `close()`? Not found in the `index.d.ts` grep — confirm
 - [ ] Exact shape of the bundled MCP server's tools — does it expose raw Cypher only?
+- [ ] Why call-site resolution varies so widely by repo (hono 30.7%, zod 49.0%, trpc 20.1%)
+      — path aliases in monorepos are the suspect. Unresolved calls are dropped, so the
+      graph under-reports rather than inventing, but the gap is larger than expected.
+
+Resolved and moved into the gate table above: G2 persistence, G7 bulk-load timing, and
+`close()` on `Connection`/`Database` (documented in the Python API section).
 
 ## Clean-room reproduction (2026-11-25)
 

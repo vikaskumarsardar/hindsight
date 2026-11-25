@@ -12,5 +12,9 @@
   },
   "dependencies": {
     "ts-morph": "^28.0.0"
+  },
+  "devDependencies": {
+    "@relate/relate": "1.2.0",
+    "@relate/relate-wasm": "1.2.0"
   }
 }
