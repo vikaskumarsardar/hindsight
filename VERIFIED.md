@@ -12,6 +12,39 @@ end against 1.3.0 in a clean checkout: same API, same Cypher support, identical 
 
 ---
 
+## Exercised API surface
+
+The gate reads this block. A Relate call appearing in `parser/`, `ingest/`, `store/`,
+`agent/`, `scripts/` or `schema.py` must be listed here, and a name earns its place by
+being **run by a test in `phase0/` or `tests/`** — not by being mentioned in prose. Being
+documented by the vendor is not evidence that it works here.
+
+<!-- gate:verified-api -->
+```
+relate.connect
+execute
+executemany
+fetchall
+fetchone
+fetchmany
+single
+commit
+rollback
+flush
+close
+cursor
+stats
+read_only
+initSync
+RelateDb
+```
+<!-- /gate:verified-api -->
+
+Deliberately absent, because nothing here exercises them: `execute_arrow`, `checkpoint`,
+`set_namespace`, `node_count`, `relationship_count`, `labels`, `relationship_types`,
+`consume`, `graph`, `peek`, `data`, `keys`. Using one should fail the gate until a smoke
+test covers it.
+
 ## Gate results
 
 | ID | Question | Result | Evidence |

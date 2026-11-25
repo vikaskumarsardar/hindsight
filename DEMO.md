@@ -20,7 +20,7 @@ string on `/`.
 > an embedded graph database. No server. It runs in your process, and your agent queries
 > it over MCP."
 
-Screen: tail of `make graph`, ending on `12,242 nodes / 26,031 relationships`.
+Screen: tail of `make graph`, ending on `11,373 nodes / 25,403 relationships`.
 
 **0:35–1:05 — query 1: what breaks**
 

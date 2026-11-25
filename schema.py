@@ -39,6 +39,16 @@ TEST_SUFFIXES = (".test.ts", ".test.tsx", ".test.mts", ".spec.ts", ".spec.tsx", 
 TEST_CALLBACK_PREFIXES = ("it ", "test ", "bench ", "fit ", "xit ")
 
 
+def is_test_callback(name):
+    """A named test callback, as opposed to a helper that merely lives in a test file.
+
+    `describe`/`suite` are excluded for the same reason they are excluded from Test
+    nodes: they are grouping blocks. Counting them inflates every "N tests will exercise
+    it" figure -- by 43 of 140 on hono's splitPath.
+    """
+    return (name or "").startswith(TEST_CALLBACK_PREFIXES)
+
+
 def is_test_path(path):
     """True for a test file. Used at ingest time and at query time; they must agree."""
     return any((path or "").endswith(suffix) for suffix in TEST_SUFFIXES)

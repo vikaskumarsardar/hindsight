@@ -11,7 +11,7 @@ _ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, os.path.join(_ROOT, "pylib"))
 sys.path.insert(0, _ROOT)
 import relate
-from schema import EDGE_SPEC, NODE_LABELS, is_test_path
+from schema import EDGE_SPEC, NODE_LABELS, is_test_callback, is_test_path
 
 
 def open_store(path):
@@ -24,17 +24,36 @@ def open_store(path):
     return relate.connect(path, read_only=True)
 
 
-def find_symbol(conn, name, file_hint=None):
+def find_symbol(conn, name, file_hint=None, line=None):
     """Resolve a human-typed name to candidate symbols. Names are not unique across a
     repo, so callers decide -- guessing here would silently answer about the wrong one."""
     q = ("MATCH (s:Symbol) WHERE s.name = $name "
          + ("AND s.file CONTAINS $hint " if file_hint else "")
+         + ("AND s.line = $line " if line is not None else "")
          + "RETURN s.id AS id, s.name AS name, s.file AS file, s.line AS line, "
            "s.kindOf AS kindOf ORDER BY s.file LIMIT 26")   # 26 so callers can say ">25"
     params = {"name": name}
     if file_hint:
         params["hint"] = file_hint
+    if line is not None:
+        params["line"] = int(line)
     return conn.execute(q, params).fetchall()
+
+
+MAX_DEPTH = 10
+
+
+def _depth(depth):
+    """Bound the traversal depth.
+
+    depth=0 compiles to `*1..0`, which matches nothing and therefore reads as "nothing
+    breaks" -- a confident wrong answer for a symbol with callers. Negative or very large
+    values raise engine errors that reach an agent as opaque tracebacks.
+    """
+    d = int(depth)
+    if d < 1 or d > MAX_DEPTH:
+        raise ValueError(f"depth must be between 1 and {MAX_DEPTH}, got {d}")
+    return d
 
 
 def blast_radius(conn, symbol_id, depth=4):
@@ -45,7 +64,7 @@ def blast_radius(conn, symbol_id, depth=4):
     caller is a different risk from one four hops out.
     """
     rows = conn.execute(
-        f"MATCH path = (caller:Symbol)-[:CALLS*1..{int(depth)}]->(target:Symbol {{id: $id}}) "
+        f"MATCH path = (caller:Symbol)-[:CALLS*1..{_depth(depth)}]->(target:Symbol {{id: $id}}) "
         # a CALLS cycle otherwise makes a symbol its own caller
         "WHERE caller.id <> $id "
         "RETURN DISTINCT caller.id AS id, caller.name AS name, caller.file AS file, "
@@ -55,16 +74,22 @@ def blast_radius(conn, symbol_id, depth=4):
 
 
 def split_callers(rows):
-    """Production callers answer "what breaks"; test callers answer "what will catch it".
+    """Split callers into (production, tests, test_helpers).
 
-    Mixing them buries the first in the second -- changing a popular symbol surfaces
-    hundreds of test callbacks and a handful of production ones, and the handful is the
-    part a human has to think about.
+    Production callers answer "what breaks"; tests answer "what will catch it". Mixing
+    them buries the first in the second. The third bucket matters too: a `describe` block
+    or a fixture builder living in a test file is neither production code nor a test, and
+    counting it as a test inflated the headline figure by 43 of 140 on hono's splitPath.
     """
-    prod, tests = [], []
+    prod, tests, helpers = [], [], []
     for r in rows:
-        (tests if is_test_path(r["file"]) else prod).append(r)
-    return prod, tests
+        if not is_test_path(r["file"]):
+            prod.append(r)
+        elif is_test_callback(r["name"]):
+            tests.append(r)
+        else:
+            helpers.append(r)
+    return prod, tests, helpers
 
 
 def tests_covering(conn, symbol_id, depth=4):
@@ -74,9 +99,12 @@ def tests_covering(conn, symbol_id, depth=4):
     call graph; there is no runtime-coverage importer. Returns empty until those are
     ingested.
     """
+    # DISTINCT on (name, file) collapsed tests sharing a title in one file -- 83 rows
+    # for 97 distinct Test ids, undoing the per-line ids ingest assigns precisely so two
+    # same-named tests stay apart.
     return conn.execute(
-        f"MATCH (t:Test)-[:COVERS]->(s:Symbol)-[:CALLS*0..{int(depth)}]->(target:Symbol {{id: $id}}) "
-        "RETURN DISTINCT t.name AS test, t.file AS file ORDER BY file, test",
+        f"MATCH (t:Test)-[:COVERS]->(s:Symbol)-[:CALLS*0..{_depth(depth)}]->(target:Symbol {{id: $id}}) "
+        "RETURN DISTINCT t.id AS id, t.name AS test, t.file AS file ORDER BY file, test",
         {"id": symbol_id}).fetchall()
 
 
@@ -93,7 +121,7 @@ def prior_breakages(conn, symbol_id, limit=10):
         "RETURN fix.sha AS fixSha, fix.subject AS fixSubject, fix.ts AS fixTs, "
         "suspect.sha AS suspectSha, suspect.subject AS suspectSubject, "
         "r.gapDays AS gapDays, r.confidence AS confidence, r.basis AS basis "
-        f"ORDER BY fix.ts DESC LIMIT {int(limit)}", {"id": symbol_id}).fetchall()
+        f"ORDER BY fix.ts DESC LIMIT {max(1, min(int(limit), 500))}", {"id": symbol_id}).fetchall()
 
 
 def summary(conn):
@@ -153,10 +181,11 @@ def _run(conn, store, name, hint):
     rows = blast_radius(conn, target["id"])
     ms = (time.time() - t0) * 1000
 
-    prod, test_callers = split_callers(rows)
+    prod, test_callers, helpers = split_callers(rows)
     print(f"blast radius of {target['name']}  ({target['file']}:{target['line']})")
-    print(f"  {len(prod)} production callers · {len(test_callers)} tests will exercise it "
-          f"· {ms:.1f}ms\n")
+    print(f"  {len(prod)} production callers · {len(test_callers)} tests will exercise it"
+          + (f" · {len(helpers)} test helpers" if helpers else "")
+          + f" · {ms:.1f}ms\n")
     by_hop = {}
     for r in prod:
         by_hop.setdefault(int(r["hops"]), []).append(r)

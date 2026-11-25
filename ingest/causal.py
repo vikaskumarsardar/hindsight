@@ -63,8 +63,9 @@ def mine(history_facts):
         for fid in files:
             # the commit that last touched this file strictly before the fix
             for ts, prev in touched.get(fid, []):
-                if ts >= props["ts"] or prev == cid:
-                    continue
+                if ts > props["ts"] or prev == cid:
+                    continue      # strictly later, or the fix itself; equal is fine --
+                                  # rebases and squashes give identical timestamps
                 if commits[prev].get("conventional") in NON_CAUSAL_TYPES:
                     continue        # prose/tooling change -- look further back
                 gap_days = (props["ts"] - ts) / 86400.0

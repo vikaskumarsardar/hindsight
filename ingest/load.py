@@ -128,7 +128,11 @@ def _load(conn, facts, store, n_ids):
                  f"MERGE (a)-[e:{etype}]->(b)"
         if has_props:
             # An observation must never be overwritten by an inference: once an edge is
-            # "measured", a later static/heuristic load leaves it alone.
+            # "measured", a later static/heuristic load leaves its confidence alone.
+            # NOTE the scope: `SET e += r.props` still refreshes the edge's OTHER
+            # properties (observedAt, basis, gapDays). That is latent today because each
+            # edge type has a single producer, but the invariant is about confidence
+            # specifically, not the whole property map.
             cypher += (" SET e += r.props"
                        " SET e.confidence = CASE WHEN e.confidence = 'measured'"
                        " THEN 'measured' ELSE coalesce(r.conf, e.confidence) END")

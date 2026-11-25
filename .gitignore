@@ -15,3 +15,5 @@ outcomes.jsonl
 out-watch.json
 .targets/
 *-store/
+*-store.new/
+*-store.old/

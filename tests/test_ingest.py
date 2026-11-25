@@ -231,15 +231,33 @@ class CallerSplit(unittest.TestCase):
     the split is worth pinning.
     """
 
-    def row(self, file):
-        return {"id": f"sym:{file}#f@1", "name": "f", "file": file, "line": 1, "hops": 1}
+    def row(self, file, name="f"):
+        return {"id": f"sym:{file}#{name}@1", "name": name, "file": file,
+                "line": 1, "hops": 1}
 
-    def test_splits_tests_from_production(self):
-        rows = [self.row("src/a.ts"), self.row("src/a.test.ts"),
-                self.row("src/b.spec.tsx"), self.row("src/c.mts")]
-        prod, tests = queries.split_callers(rows)
+    def test_splits_production_tests_and_helpers(self):
+        rows = [self.row("src/a.ts"),
+                self.row("src/c.mts"),
+                self.row("src/a.test.ts", "it does a thing"),
+                self.row("src/b.spec.tsx", "test another thing"),
+                self.row("src/a.test.ts", "describe a group"),
+                self.row("src/a.test.ts", "buildFixture")]
+        prod, tests, helpers = queries.split_callers(rows)
         self.assertEqual([r["file"] for r in prod], ["src/a.ts", "src/c.mts"])
-        self.assertEqual(len(tests), 2)
+        self.assertEqual([r["name"] for r in tests],
+                         ["it does a thing", "test another thing"])
+        # a describe block and a fixture builder are neither production nor tests;
+        # counting them as tests inflated the headline figure.
+        self.assertEqual(sorted(r["name"] for r in helpers),
+                         ["buildFixture", "describe a group"])
+
+    def test_depth_must_be_bounded(self):
+        """depth=0 compiles to *1..0, matches nothing, and reads as "nothing breaks"."""
+        for bad in (0, -1, 999):
+            with self.assertRaises(ValueError):
+                queries._depth(bad)
+        self.assertEqual(queries._depth(4), 4)
+        self.assertEqual(queries._depth(queries.MAX_DEPTH), queries.MAX_DEPTH)
 
     def test_every_suffix_the_ingester_uses_is_recognised_at_query_time(self):
         """These two layers must agree: ingest decides what becomes a Test node, the

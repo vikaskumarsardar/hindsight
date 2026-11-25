@@ -24,8 +24,8 @@ commits — in Relate, and exposes three questions over MCP:
 3. **Has this broken before, and what fixed it?** Break/fix commit pairs mined from
    history.
 
-On hono: 12,242 nodes, 26,031 relationships, built in ~15 seconds. The blast radius of
-`splitPath` — eight lines that split a string on `/` — returns in 61ms and reaches the
+On hono: 11,373 nodes, 25,403 relationships, built in ~15 seconds. The blast radius of
+`splitPath` — eight lines that split a string on `/` — returns in ~70ms and reaches the
 router, three middlewares and the framework core four hops away, through files that never
 mention it.
 

@@ -50,8 +50,8 @@ def _conn():
     return queries.open_store(STORE)
 
 
-def _resolve(conn, symbol, file_hint=None):
-    hits = queries.find_symbol(conn, symbol, file_hint)
+def _resolve(conn, symbol, file_hint=None, line=None):
+    hits = queries.find_symbol(conn, symbol, file_hint, line)
     if not hits:
         return None, {"error": f"no symbol named {symbol!r}",
                       "hint": "names are case-sensitive; pass file_hint to disambiguate"}
@@ -60,16 +60,18 @@ def _resolve(conn, symbol, file_hint=None):
         # hits[0] would be a confident wrong answer -- file_hint="src" used to return an
         # unrelated arrow function from a test file.
         return None, {
+            # Overloads and repeated local names put several declarations in ONE file,
+            # so no file_hint can separate them. `line` is the selector that always can.
             "error": f"{len(hits)} symbols named {symbol!r}"
                      + (f" match file_hint {file_hint!r}" if file_hint else "")
-                     + "; pass a more specific file_hint",
+                     + "; pass `line` (from candidates below) or a narrower file_hint",
             "candidates": [{"file": h["file"], "line": int(h["line"]), "kind": h["kindOf"]}
                            for h in hits[:10]],
         }
     return hits[0], None
 
 
-def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
+def blast_radius(symbol: str, file_hint: str = "", depth: int = 4, line: int = 0) -> dict:
     """What breaks if this symbol changes: every transitive caller, with hop distance.
 
     Hop distance is the risk signal -- a direct caller is a different proposition from one
@@ -77,12 +79,15 @@ def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
     """
     conn = _conn()
     try:
-        target, err = _resolve(conn, symbol, file_hint or None)
+        target, err = _resolve(conn, symbol, file_hint or None, line or None)
         if err:
             return err
         t0 = time.time()
-        rows = queries.blast_radius(conn, target["id"], depth)
-        prod, tests = queries.split_callers(rows)
+        try:
+            rows = queries.blast_radius(conn, target["id"], depth)
+        except ValueError as e:
+            return {"error": str(e)}
+        prod, tests, helpers = queries.split_callers(rows)
         fmt = lambda rs: [{"name": r["name"], "file": r["file"],
                            "line": int(r["line"]), "hops": int(r["hops"])} for r in rs]
         return {
@@ -92,6 +97,8 @@ def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
             # Reported separately because a popular symbol has hundreds of the latter.
             "productionCallerCount": len(prod),
             "testCallerCount": len(tests),
+            # neither production nor a test: `describe` blocks and fixture builders
+            "testHelperCount": len(helpers),
             "maxHops": max((int(r["hops"]) for r in rows), default=0),
             "elapsedMs": round((time.time() - t0) * 1000, 1),
             "productionCallers": fmt(prod)[:200],
@@ -101,7 +108,7 @@ def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
         conn.close()
 
 
-def tests_covering(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
+def tests_covering(symbol: str, file_hint: str = "", depth: int = 4, line: int = 0) -> dict:
     """Which tests reach this symbol, directly or through the call graph.
 
     Answers "what should I run?" without running anything.
@@ -112,10 +119,13 @@ def tests_covering(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
     """
     conn = _conn()
     try:
-        target, err = _resolve(conn, symbol, file_hint or None)
+        target, err = _resolve(conn, symbol, file_hint or None, line or None)
         if err:
             return err
-        rows = queries.tests_covering(conn, target["id"], depth)
+        try:
+            rows = queries.tests_covering(conn, target["id"], depth)
+        except ValueError as e:
+            return {"error": str(e)}
         return {
             "symbol": {"name": target["name"], "file": target["file"]},
             "testCount": len(rows),
@@ -125,7 +135,7 @@ def tests_covering(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
         conn.close()
 
 
-def prior_breakages(symbol: str, file_hint: str = "", limit: int = 10) -> dict:
+def prior_breakages(symbol: str, file_hint: str = "", limit: int = 10, line: int = 0) -> dict:
     """Has this code broken before, and what fixed it.
 
     Pairs a `fix:` commit with the commit that last touched the same file. These are
@@ -134,7 +144,7 @@ def prior_breakages(symbol: str, file_hint: str = "", limit: int = 10) -> dict:
     """
     conn = _conn()
     try:
-        target, err = _resolve(conn, symbol, file_hint or None)
+        target, err = _resolve(conn, symbol, file_hint or None, line or None)
         if err:
             return err
         rows = queries.prior_breakages(conn, target["id"], limit)

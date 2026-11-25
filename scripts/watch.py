@@ -79,6 +79,23 @@ def run_suite():
     return dict(Collector.outcomes)
 
 
+def is_descendant(ancestor_sha, sha):
+    """Is `sha` a descendant of `ancestor_sha` (or the same commit)?
+
+    Without this check, checking out an OLDER commit and re-running produced edges that
+    run backwards in time: the previous run observed a failure at a later commit, this
+    run sees a pass at an earlier one, and the diff records "this earlier commit fixed
+    it". Because the node id is `commit:<sha>`, that false claim MERGEs onto the real
+    historical commit `ingest/history.py` created, stamped `measured` -- the one
+    confidence level the project promises cannot be wrong.
+    """
+    if not ancestor_sha or not sha or ancestor_sha == sha:
+        return True
+    r = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor_sha, sha],
+                       cwd=ROOT, capture_output=True, text=True)
+    return r.returncode == 0
+
+
 def load_state():
     if os.path.exists(STATE):
         try:
@@ -130,8 +147,30 @@ def main():
     passed = sum(1 for v in now.values() if v == "pass")
     print(f"watch: {len(now)} tests at {label} — {passed} pass, {len(now) - passed} fail")
 
-    nodes, edges = diff_to_facts(state.get("last", {}), now, st)
-    if not state.get("last"):
+    prev = state.get("last", {})
+    prev_sha = state.get("lastSha")
+
+    # Guard 1 — time must move forwards. Comparing against a run from a commit that is
+    # not an ancestor of this one yields a causally backwards claim.
+    if prev and not is_descendant(prev_sha, sha):
+        print(f"watch: {sha} is not a descendant of the last observed commit "
+              f"{prev_sha}; recording a new baseline instead of a false causal edge")
+        prev = {}
+
+    # Guard 2 — a suite that collapsed is not evidence. An import error makes unittest
+    # report a single synthetic failure, and a moved tests/ directory reports none; both
+    # used to overwrite the baseline, losing the next real regression silently.
+    if prev and len(now) < max(2, len(prev) // 2):
+        print(f"watch: suite collapsed from {len(prev)} tests to {len(now)} — "
+              f"keeping the previous baseline and recording nothing")
+        state["runs"] = (state.get("runs", []) + [{"sha": cid, "ts": int(time.time()),
+                                                   "pass": passed, "collapsed": True}])[-50:]
+        with open(STATE, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1)
+        return 0
+
+    nodes, edges = diff_to_facts(prev, now, st)
+    if not prev:
         print("watch: baseline recorded (no previous run to compare against)")
     for e in edges:
         verb = "BROKE" if e["type"] == "BROKE" else "FIXED"
@@ -162,6 +201,7 @@ def main():
         print("watch: no state changes to record")
 
     state["last"] = now
+    state["lastSha"] = sha
     state["runs"] = (state.get("runs", []) + [{"sha": cid, "ts": int(time.time()),
                                                "pass": passed, "fail": len(now) - passed}])[-50:]
     with open(STATE, "w", encoding="utf-8") as fh:

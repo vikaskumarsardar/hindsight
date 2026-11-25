@@ -22,7 +22,7 @@ codebase:
 $ make query SYM=splitPath FILE=src/utils/url.ts
 
 blast radius of splitPath  (src/utils/url.ts:8)
-  13 production callers · 140 tests will exercise it · 64.3ms
+  13 production callers · 120 tests will exercise it · 43 test helpers · 74.3ms
 
   1 hop — 2 production callers
       src/router/trie-router/node.ts:86  search
@@ -33,14 +33,16 @@ blast radius of splitPath  (src/utils/url.ts:8)
       src/router/trie-router/router.ts:15  match
       src/utils/mount.ts:14  getPathPrefixLength
   3 hops — 4 production callers
-      src/middleware/combine/index.ts:174  except
-      src/middleware/method-not-allowed/index.ts:64  methodNotAllowed
+      src/middleware/combine/index.ts:157  except
+      src/middleware/method-not-allowed/index.ts:59  methodNotAllowed
       src/router/trie-router/router.ts:9  add
       src/utils/mount.ts:53  createMountedRequest
   4 hops — 3 production callers
       src/hono-base.ts:386  defaultReplaceRequest
-      src/middleware/combine/index.ts:163  conditions
+      src/middleware/combine/index.ts:162  conditions
       src/middleware/mount/index.ts:22  defaultReplaceRequest
+
+  tests reaching it: 120
 ```
 
 A string-splitting utility, and changing it reaches the router, three middlewares and
@@ -48,14 +50,16 @@ A string-splitting utility, and changing it reaches the router, three middleware
 find that. Embedding similarity will not find it. A traversal finds it in 61 milliseconds,
 because the answer lives in how the code connects, not in how it reads.
 
-Production and test callers are counted separately on purpose: the 13 are what you have to
-think about, the 140 are what will catch you if you get it wrong.
+Three buckets, not two, and the distinction is load-bearing: the **13 production callers**
+are what you have to think about, the **120 tests** are what will catch you if you get it
+wrong, and the **43 test helpers** — `describe` blocks and fixture builders — are neither.
+Counting helpers as tests inflated the figure by a third.
 
-The whole graph of hono — 12,242 nodes, 26,031 relationships, 31k LOC of source and 1,500
+The whole graph of hono — 11,373 nodes, 25,403 relationships, 31k LOC of source and 1,500
 commits of history — builds in about 15 seconds and loads in under one.
 
-**Read the caller count as a lower bound.** The parser resolves 30.7% of call sites to an
-internal definition; 24.9% go to dependencies, and 48.8% the TypeScript checker cannot
+**Read the caller count as a lower bound.** The parser resolves 28.1% of call sites to an
+internal definition; 15.2% go to dependencies, and 51.2% the TypeScript checker cannot
 resolve (dynamic dispatch, built-ins, type-only positions). Those are dropped rather than
 guessed, so the graph under-reports rather than inventing. `node parser/parse.mjs` prints
 the breakdown on every run.

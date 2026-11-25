@@ -45,6 +45,21 @@ const fileId = (p) => `file:${toPosix(p)}`;
 // Measured on hono before the fix: 703 ids held more than one declaration, one of them 179.
 const symId = (p, name, line) => `sym:${toPosix(p)}#${name}@${line}`;
 
+/**
+ * The line that identifies a declaration. For a function expression or arrow bound to a
+ * variable, that is the VARIABLE's line, not the function's -- they differ whenever the
+ * initializer wraps onto the next line (`export const f =\n  (x) => ...`, which is what
+ * Prettier does to long signatures). Keying on the function's line split one symbol into
+ * two: callers attached to the variable, callees to the arrow, and the chain was severed.
+ */
+function declLine(node) {
+  if (Node.isArrowFunction(node) || Node.isFunctionExpression(node)) {
+    const varDecl = node.getFirstAncestorByKind(SyntaxKind.VariableDeclaration);
+    if (varDecl && !testCallbackName(node)) return varDecl.getStartLineNumber();
+  }
+  return node.getStartLineNumber();
+}
+
 /** Name a declaration the way a human would refer to it; null when it has no stable name. */
 function declName(node) {
   if (Node.isVariableDeclaration(node)) return node.getName();
@@ -161,12 +176,16 @@ function loadProject(repoPath) {
 export function parseRepo(repoPath, { limit = 0 } = {}) {
   // Check this first: the old code ran rev-parse *after* the whole parse, so a mistyped
   // path cost minutes before failing.
-  let commit;
+  // History is optional: the symbol and call layers need none of it. Only the Commit
+  // and TOUCHED layers do, and ingest/history.py reports that separately.
+  let commit = "no-git";
   try {
     commit = execFileSync("git", ["rev-parse", "--short", "HEAD"],
-                          { cwd: repoPath, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+                          { cwd: repoPath, encoding: "utf8",
+                            stdio: ["ignore", "pipe", "ignore"] }).trim() || "no-git";
   } catch {
-    throw new Error(`${repoPath} is not a git repository (or has no commits)`);
+    console.warn(`note: ${repoPath} is not a git repository — `
+      + "parsing symbols and calls only; Commit/TOUCHED/FIXES layers will be empty");
   }
 
   const { project, via } = loadProject(repoPath);
@@ -202,12 +221,12 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
       for (const decl of sf.getDescendantsOfKind(kind)) {
         const name = declName(decl);
         if (!name) continue;                       // anonymous callbacks are not symbols
-        const id = symId(path, name, decl.getStartLineNumber());
+        const id = symId(path, name, declLine(decl));
         addNode({
           kind: "Symbol", id,
           props: {
             name, file: path,
-            line: decl.getStartLineNumber(),
+            line: declLine(decl),
             exported: isExportedDecl(decl),
             kindOf: decl.getKindName(),
           },
@@ -242,31 +261,39 @@ export function parseRepo(repoPath, { limit = 0 } = {}) {
       // across several nodes and quietly understating every blast radius.
       try { symbol = symbol.getAliasedSymbol() ?? symbol; } catch { /* not an alias */ }
 
+      // One call site falls in exactly one bucket, whatever its symbol's declaration
+      // count: counting per declaration made an overloaded target inflate the totals
+      // past 100% of call sites.
+      let siteResolved = false, siteExternal = false, siteNotDefn = false;
       for (const decl of symbol.getDeclarations()) {
         const declFile = decl.getSourceFile().getFilePath();
-        if (!inRepo.has(declFile)) { stats.external++; continue; }   // into a dependency
+        if (!inRepo.has(declFile)) { siteExternal = true; continue; }   // into a dependency
         if (!TARGET_KINDS.has(decl.getKind())) {
-          stats.notADefinition++; continue;          // parameter/type member, not a definition
+          siteNotDefn = true; continue;              // parameter/type member, not a definition
         }
         const targetName = declName(decl);
         if (!targetName) continue;
         const targetPath = rp(declFile);
-        const targetId = symId(targetPath, targetName, decl.getStartLineNumber());
+        const targetId = symId(targetPath, targetName, declLine(decl));
         if (!nodes.has(targetId)) {
           addNode({
             kind: "Symbol", id: targetId,
             props: {
               name: targetName, file: targetPath,
-              line: decl.getStartLineNumber(),
+              line: declLine(decl),
               exported: isExportedDecl(decl),
               kindOf: decl.getKindName(),
             },
           });
           addEdge("DEFINED_IN", targetId, fileId(targetPath));
         }
-        stats.resolved++;
-        addEdge("CALLS", symId(path, caller.name, caller.node.getStartLineNumber()), targetId);
+        siteResolved = true;
+        addEdge("CALLS", symId(path, caller.name, declLine(caller.node)), targetId);
       }
+      if (siteResolved) stats.resolved++;
+      else if (siteNotDefn) stats.notADefinition++;
+      else if (siteExternal) stats.external++;
+      else stats.unresolved++;
     }
   }
 

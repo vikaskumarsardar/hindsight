@@ -42,10 +42,23 @@ def git(repo, *args):
     return r.stdout
 
 
+def path_prefix(repo):
+    """How far `repo` sits below its git root.
+
+    `git log` reports paths from the repository root while the parser reports them from
+    `repo`. Pointing hindsight at a package inside a monorepo therefore produced two File
+    nodes for one physical file -- `file:src/x.ts` from the parser and
+    `file:packages/core/src/x.ts` from history -- so TOUCHED edges landed on an orphan and
+    prior_breakages was silently always empty.
+    """
+    return git(repo, "rev-parse", "--show-prefix").strip()
+
+
 def mine(repo, limit=1500):
     # --name-only, not --numstat: numstat needs blob contents, which on a partial
     # (--filter=blob:none) clone triggers a network fetch per commit and takes minutes.
     # Tree data is already local, and the added/deleted line counts were never used.
+    prefix = path_prefix(repo)
     raw = git(repo, "log", f"-n{limit}", "--name-only", "--no-merges",
               f"--pretty=format:{SEP}%h|%ct|%s")
     nodes, edges, seen_files = [], [], set()
@@ -74,6 +87,10 @@ def mine(repo, limit=1500):
             path = line.strip()
             if not path or not path.endswith(CODE_EXT):
                 continue          # not code we model
+            if prefix:
+                if not path.startswith(prefix):
+                    continue      # outside the sub-directory being graphed
+                path = path[len(prefix):]       # re-root onto the parser's frame
             fid = f"file:{path}"
             if fid not in seen_files:
                 seen_files.add(fid)

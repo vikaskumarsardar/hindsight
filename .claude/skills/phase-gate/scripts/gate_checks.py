@@ -16,15 +16,20 @@ SOURCE_DIRS = ["parser", "ingest", "store", "agent", "scripts"]
 SOURCE_FILES = ["schema.py"]
 CODE_EXT = (".py", ".mjs", ".js", ".ts", ".mts")
 
-# Distinctly-Relate API surface. Generic names (close, commit) are included because
-# VERIFIED.md documents them; a name appearing here that is absent from VERIFIED.md
-# means someone wrote Relate code from memory.
-RELATE_API = [
-    "relate.connect", "Database.open", "execute_arrow", "executemany",
-    ".queryAsync(", ".checkpoint(", ".cursor(", ".fetchall(", ".fetchone(",
-    ".fetchmany(", ".single(", ".consume(", ".graph(", ".rollback(",
-    ".flush(", ".node_count(", ".relationship_count(", ".set_namespace(",
-    "read_only", "readOnly", "initSync", "RelateDb",
+# The full Relate vocabulary we know how to recognise in source. Anything from this list
+# that is used but is NOT in VERIFIED.md's exercised-API block fails the gate.
+#
+# The previous version compared against the whole of VERIFIED.md, where every one of
+# these names already appeared in some table or sentence -- so the check could only fire
+# if someone *deleted* a name from the doc. Being documented is not being verified.
+RELATE_VOCAB = [
+    "relate.connect", "Database.open", "execute_arrow", "executemany", "execute",
+    "queryAsync", "checkpoint", "cursor", "fetchall", "fetchone", "fetchmany",
+    "single", "consume", "graph", "rollback", "commit", "flush", "close",
+    "node_count", "relationship_count", "labels", "relationship_types",
+    "set_namespace", "supports_transactions", "transaction_active", "reset",
+    "begin_transaction", "commit_transaction", "rollback_transaction",
+    "peek", "data", "keys", "stats", "read_only", "readOnly", "initSync", "RelateDb",
 ]
 
 LLM_IMPORTS = ["anthropic", "openai", "langchain", "google.generativeai",
@@ -60,17 +65,36 @@ def check_api_citations():
     if not os.path.isfile(vpath):
         failures.append("VERIFIED.md is missing — the citation rule cannot be enforced")
         return
-    verified = open(vpath, encoding="utf-8").read()
+    with open(vpath, encoding="utf-8") as fh:
+        verified_doc = fh.read()
+    block = re.search(r"<!-- gate:verified-api -->\s*```(.*?)```", verified_doc, re.S)
+    if not block:
+        failures.append("VERIFIED.md has no <!-- gate:verified-api --> block; "
+                        "the exercised-API list is what this check compares against")
+        return
+    allowed = {ln.strip() for ln in block.group(1).splitlines() if ln.strip()}
+
     uncited = {}
     for f in source_files():
-        text = open(f, encoding="utf-8", errors="replace").read()
-        for api in RELATE_API:
-            if api in text and api.strip(".(") not in verified:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        for api in RELATE_VOCAB:
+            bare = api.split(".")[-1]
+            if api in allowed or bare in allowed:
+                continue
+            # A dotted entry (relate.connect, Database.open) is matched in full: matching
+            # its bare tail would flag every builtin `open(`. A bare entry is matched only
+            # as an ATTRIBUTE call, `.name(`, so a module-level function of the same name
+            # does not trip it, and so the word in a comment never does.
+            pattern = (rf"\b{re.escape(api)}\s*\(" if "." in api
+                       else rf"\.{re.escape(api)}\s*\(")
+            if re.search(pattern, text):
                 uncited.setdefault(api, []).append(rel(f))
     if uncited:
         for api, files in sorted(uncited.items()):
             failures.append(f"un-cited Relate API {api!r} used in {', '.join(files)} "
-                            f"— verify it and add it to VERIFIED.md")
+                            f"— exercise it in a phase0/ test, then add it to "
+                            f"VERIFIED.md's gate:verified-api block")
     else:
         notes.append("every Relate API call in source is cited in VERIFIED.md")
 
@@ -81,7 +105,9 @@ def check_no_llm_in_ingest():
     for f in source_files():
         text = open(f, encoding="utf-8", errors="replace").read().lower()
         for lib in LLM_IMPORTS:
-            if re.search(rf"(import|require|from)\s+[^\n]*{re.escape(lib)}", text):
+            if (re.search(rf"(import|require|from)\s+[^\n]*{re.escape(lib)}", text)
+                    or re.search(rf"import_module\s*\(\s*[\"\']{re.escape(lib)}", text)
+                    or re.search(rf"__import__\s*\(\s*[\"\']{re.escape(lib)}", text)):
                 hits.append(f"{rel(f)} imports {lib}")
     if hits:
         failures.extend(h + " — edges must come from ts-morph, coverage or git" for h in hits)
@@ -91,10 +117,17 @@ def check_no_llm_in_ingest():
 
 def check_causal_edges_labelled():
     """Rule 5: heuristic and measured causal edges must stay distinguishable."""
+    # Match an edge actually being CONSTRUCTED rather than the word appearing anywhere
+    # in the file. A whole-file substring test both missed real violations (the word in
+    # a docstring satisfied it) and fired on comments that merely mention an edge type.
+    emits = re.compile(
+        r'(?:"type"\s*:\s*|addEdge\s*\(\s*)["\'](BROKE|FIXED_BY|FIXES|COVERS)["\']')
+    labels = re.compile(r'["\']confidence["\']')
     offenders = []
     for f in source_files():
-        text = open(f, encoding="utf-8", errors="replace").read()
-        if any(k in text for k in ("BROKE", "FIXED_BY", "FIXES")) and "confidence" not in text:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        if emits.search(text) and not labels.search(text):
             offenders.append(rel(f))
     if offenders:
         failures.extend(f"{o} writes causal edges without a confidence property "

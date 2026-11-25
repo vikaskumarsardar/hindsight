@@ -14,7 +14,7 @@ PY      := python3 -I
 # against a directory store but returns "storage locked" for a single file, and the MCP
 # server must be able to read while an ingest writes. Measured both ways: VERIFIED.md.
 
-.PHONY: help setup target parse history coverage causal load graph query gate test clean
+.PHONY: help setup target parse history coverage causal load rebuild graph query watch gate test clean
 
 help:
 	@grep -E '^[a-z-]+:.*?##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/' | expand -t26
@@ -40,13 +40,29 @@ coverage: ## derive test coverage edges
 causal:   ## mine break/fix pairs from conventional commits
 	$(PY) ingest/causal.py out-$(NAME)-history.json out-$(NAME)-causal.json
 
-load:     ## load every fact file into STORE
+load:     ## load every fact file into STORE (merge; does not remove stale nodes)
 	@set -e; for f in out-$(NAME).json out-$(NAME)-history.json \
 	                  out-$(NAME)-coverage.json out-$(NAME)-causal.json; do \
 		if [ -f $$f ]; then $(PY) ingest/load.py $$f $(STORE); fi; \
 	done
 
-graph: target parse history coverage causal load  ## full pipeline: REPO -> STORE
+# A rebuild, not a merge. Symbol ids embed the declaration line, so re-ingesting a repo
+# after any edit would otherwise leave the old nodes behind alongside the new ones --
+# ghost symbols that still answer queries. Building into a scratch store and swapping
+# keeps an already-connected reader alive on the old directory until it reconnects.
+rebuild:  ## load into a scratch store and swap it in atomically
+	@rm -rf $(STORE).new
+	@set -e; for f in out-$(NAME).json out-$(NAME)-history.json \
+	                  out-$(NAME)-coverage.json out-$(NAME)-causal.json; do \
+		if [ -f $$f ]; then $(PY) ingest/load.py $$f $(STORE).new; fi; \
+	done
+	@rm -rf $(STORE).old
+	@if [ -e $(STORE) ]; then mv $(STORE) $(STORE).old; fi
+	@mv $(STORE).new $(STORE)
+	@rm -rf $(STORE).old
+	@echo "swapped in a freshly built $(STORE)"
+
+graph: target parse history coverage causal rebuild  ## full pipeline: REPO -> STORE
 	@$(PY) store/queries.py $(STORE)
 
 query:    ## blast radius: make query SYM=text FILE=src/context.ts
@@ -55,9 +71,14 @@ query:    ## blast radius: make query SYM=text FILE=src/context.ts
 test:     ## run the unit tests
 	$(PY) tests/test_ingest.py
 
+watch:    ## run the suite, record measured BROKE/FIXED_BY, load them into STORE
+	-$(PY) scripts/watch.py
+	@if [ -f out-watch.json ]; then $(PY) ingest/load.py out-watch.json $(STORE); fi
+
 gate:     ## run the phase-gate deterministic checks
 	$(PY) .claude/skills/phase-gate/scripts/gate_checks.py
 
 clean:    ## remove generated facts and stores (not the cloned target)
 	rm -f out-*.json
-	rm -rf *-store *.rl phase0/store_dir phase0/store.rl phase0/lease.rl
+	rm -rf *-store *-store.new *-store.old *.rl phase0/store_dir phase0/store.rl \
+	       phase0/lease.rl phase0/lockcheck.rl
