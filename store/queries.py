@@ -11,6 +11,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pylib"))
 import relate
 
 
+TEST_SUFFIXES = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx", ".test.mts")
+
+
+def is_test_path(path):
+    return any((path or "").endswith(x) for x in TEST_SUFFIXES)
+
+
 def open_store(path, read_only=True):
     """Readers open read-only: a second *writable* open is refused by the single-writer
     lease (VERIFIED.md G8), so the MCP server and the ingester would otherwise fight."""
@@ -45,6 +52,19 @@ def blast_radius(conn, symbol_id, depth=4):
         "caller.line AS line, min(length(path)) AS hops "
         "ORDER BY hops, file", {"id": symbol_id}).fetchall()
     return rows
+
+
+def split_callers(rows):
+    """Production callers answer "what breaks"; test callers answer "what will catch it".
+
+    Mixing them buries the first in the second -- changing a popular symbol surfaces
+    hundreds of test callbacks and a handful of production ones, and the handful is the
+    part a human has to think about.
+    """
+    prod, tests = [], []
+    for r in rows:
+        (tests if is_test_path(r["file"]) else prod).append(r)
+    return prod, tests
 
 
 def tests_covering(conn, symbol_id, depth=4):
@@ -112,17 +132,19 @@ if __name__ == "__main__":
     rows = blast_radius(conn, target["id"])
     ms = (time.time() - t0) * 1000
 
+    prod, tests = split_callers(rows)
     print(f"blast radius of {target['name']}  ({target['file']}:{target['line']})")
-    print(f"  {len(rows)} transitive callers in {ms:.1f}ms\n")
+    print(f"  {len(prod)} production callers · {len(tests)} tests will exercise it "
+          f"· {ms:.1f}ms\n")
     by_hop = {}
-    for r in rows:
+    for r in prod:
         by_hop.setdefault(int(r["hops"]), []).append(r)
     for hop in sorted(by_hop):
-        print(f"  {hop} hop{'s' if hop > 1 else ''} — {len(by_hop[hop])} callers")
-        for r in by_hop[hop][:6]:
+        print(f"  {hop} hop{'s' if hop > 1 else ''} — {len(by_hop[hop])} production callers")
+        for r in by_hop[hop][:8]:
             print(f"      {r['file']}:{r['line']}  {r['name']}")
-        if len(by_hop[hop]) > 6:
-            print(f"      … {len(by_hop[hop]) - 6} more")
+        if len(by_hop[hop]) > 8:
+            print(f"      … {len(by_hop[hop]) - 8} more")
 
     tests = tests_covering(conn, target["id"])
     print(f"\n  tests reaching it: {len(tests)}" + ("  (no COVERS edges ingested yet)" if not tests else ""))

@@ -73,15 +73,20 @@ def blast_radius(symbol: str, file_hint: str = "", depth: int = 4) -> dict:
             return err
         t0 = time.time()
         rows = queries.blast_radius(conn, target["id"], depth)
-        callers = [{"name": r["name"], "file": r["file"], "line": int(r["line"]),
-                    "hops": int(r["hops"])} for r in rows]
+        prod, tests = queries.split_callers(rows)
+        fmt = lambda rs: [{"name": r["name"], "file": r["file"],
+                           "line": int(r["line"]), "hops": int(r["hops"])} for r in rs]
         return {
             "symbol": {"name": target["name"], "file": target["file"],
                        "line": int(target["line"])},
-            "callerCount": len(callers),
-            "maxHops": max((c["hops"] for c in callers), default=0),
+            # Production callers are what breaks; test callers are what will catch it.
+            # Reported separately because a popular symbol has hundreds of the latter.
+            "productionCallerCount": len(prod),
+            "testCallerCount": len(tests),
+            "maxHops": max((int(r["hops"]) for r in rows), default=0),
             "elapsedMs": round((time.time() - t0) * 1000, 1),
-            "callers": callers[:200],
+            "productionCallers": fmt(prod)[:200],
+            "testCallers": fmt(tests)[:50],
         }
     finally:
         conn.close()

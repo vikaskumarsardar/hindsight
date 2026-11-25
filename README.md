@@ -20,17 +20,26 @@ codebase:
 
 ```
 blast radius of text  (src/context.ts:700)
-  43 transitive callers in 14.5ms
+  8 production callers · 411 tests will exercise it · 69.8ms
 
-  1 hop  — 38 callers
-  2 hops — #handleError   src/hono-base.ts:418
-  3 hops — #dispatch      src/hono-base.ts:425
-  4 hops — Hono           src/hono-base.ts:115
+  1 hop  — notFoundHandler, errorHandler    src/hono-base.ts:33,37
+           blockError                       src/middleware/ip-restriction/index.ts:231
+           methodNotAllowed                 src/middleware/method-not-allowed/index.ts:64
+  2 hops — #handleError                     src/hono-base.ts:418
+           ipRestriction                    src/middleware/ip-restriction/index.ts:238
+  3 hops — #dispatch                        src/hono-base.ts:425
+  4 hops — Hono                             src/hono-base.ts:115
 ```
 
 `Hono` — the framework's main class — is affected, four hops away. Grep will not find it.
-Embedding similarity will not find it. A traversal finds it in 14 milliseconds, because
+Embedding similarity will not find it. A traversal finds it in 70 milliseconds, because
 the answer lives in how the code connects, not in how it reads.
+
+Production callers and test callers are reported separately on purpose: the eight are what
+you have to think about, the 411 are what will catch you if you get it wrong.
+
+The whole graph of hono — 9,898 nodes, 22,365 relationships, 31k LOC of source and 1,500
+commits of history — builds in about 15 seconds and loads into the store in under one.
 
 ## Trust: where every edge comes from
 

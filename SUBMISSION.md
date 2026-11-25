@@ -1,0 +1,70 @@
+# Devpost submission — hindsight
+
+## Elevator pitch
+
+A graph that remembers what your code did to you: blast radius, test reachability, and
+mined break/fix history for coding agents, on an embedded Relate database.
+
+## Inspiration
+
+Coding agents are confident about change impact and have no way to actually know it. They
+grep, they embed, they guess. Both techniques answer "what *looks like* this?" when the
+question is "what *depends on* this?" — and that second question is a graph traversal, not
+a similarity search.
+
+## What it does
+
+hindsight builds a graph of a TypeScript repository — symbols, calls, imports, tests,
+commits — in Relate, and exposes three questions over MCP:
+
+1. **What breaks if I change this?** Transitive callers with hop distance, production
+   callers separated from the tests that will catch you.
+2. **Which tests exercise this?** Named tests, reached through the call graph, without
+   running anything.
+3. **Has this broken before, and what fixed it?** Break/fix commit pairs mined from
+   history.
+
+On hono: 9,898 nodes, 22,365 relationships, built in ~15 seconds. A four-hop blast radius
+returns in 70ms and surfaces `Hono` — the framework's main class — as affected by a change
+to `Context.text`, which no amount of grepping would reveal.
+
+## How we built it
+
+Relate runs embedded, so the graph is a single `.rl` file with no server. Node and
+`ts-morph` do the parsing, because TypeScript's checker resolves *symbols* rather than
+matching names — two functions sharing a name become different nodes, and an unresolvable
+call is dropped rather than guessed. Python owns the store and the MCP server.
+
+The split is not a preference. Relate's prebuilt Node binary needs glibc 2.39; the PyPI
+wheel is manylinux2014 (glibc 2.17) and runs much further back. That is a packaging-policy
+difference, measured and documented rather than assumed.
+
+## Challenges
+
+**Trust was the whole problem.** A graph is worth as much as its worst edge, and wrong
+edges look exactly like right ones. An independent review found that calls inside
+`it()` callbacks were being dropped — the callback is anonymous, so it had no named
+enclosing symbol — which meant "which tests cover this?" was answering with *fixtures*.
+`compose.test.ts` calls `compose` 34 times and the graph held zero edges for it. Fixing it
+took CALLS from 1,600 to 6,891.
+
+The same review found a coverage importer that read Istanbul statement *indices* as line
+numbers, stamping `confidence: "measured"` on code the report said never ran. We deleted
+it rather than patched it: code that can invent measured evidence is worse than no code.
+
+## What we learned
+
+Separate what you observed from what you inferred, and never let one overwrite the other.
+Mined break/fix pairs are `heuristic`; a test watched going red then green is `measured`.
+They are different edge types, and the loader refuses to downgrade an observation into an
+inference on reload.
+
+## What's next
+
+Per-test runtime coverage with real attribution; a WebAssembly build so the graph opens in
+a browser tab with no install; folding the agent's own `record_outcome` journal back in as
+measured evidence.
+
+## Built with
+
+Relate 1.2.0 · Python (`relate-db`, PEP 249) · Node 24 + ts-morph · MCP 2.x · Cypher 25
