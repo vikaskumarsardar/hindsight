@@ -14,7 +14,7 @@ PY      := python3 -I
 # against a directory store but returns "storage locked" for a single file, and the MCP
 # server must be able to read while an ingest writes. Measured both ways: VERIFIED.md.
 
-.PHONY: help setup target parse history coverage causal load rebuild graph query watch gate test clean
+.PHONY: help setup target parse history coverage causal load rebuild graph query watch inspect gate test clean
 
 help:
 	@grep -E '^[a-z-]+:.*?##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/' | expand -t26
@@ -78,7 +78,10 @@ watch:    ## run the suite, record measured BROKE/FIXED_BY, load them into STORE
 gate:     ## run the phase-gate deterministic checks
 	$(PY) .claude/skills/phase-gate/scripts/gate_checks.py
 
-clean:    ## remove generated facts and stores (not the cloned target)
+clean:    ## remove generated facts and stores (keeps demo-store and .targets)
 	rm -f out-*.json
-	rm -rf *-store *-store.new *-store.old *.rl phase0/store_dir phase0/store.rl \
+	rm -rf hono-store *-store.new *-store.old *.rl phase0/store_dir phase0/store.rl \
 	       phase0/lease.rl phase0/lockcheck.rl
+
+inspect:  ## query the committed demo store without building anything
+	$(PY) store/queries.py ./demo-store $(SYM) $(FILE)

@@ -98,6 +98,30 @@ property, if any Relate API call is used that is not documented in `VERIFIED.md`
 LLM client is ever imported into the ingest path. It checks the store, not just the source
 text.
 
+## Inspect the graph without building anything
+
+A pre-built store of [hono](https://github.com/honojs/hono) is committed as
+`demo-store/` — 11,373 nodes and 25,403 relationships, 896K. Clone the repo and query it:
+
+```bash
+pip install --target ./pylib "relate-db>=1.2,<2"
+make inspect SYM=splitPath FILE=src/utils/url.ts
+```
+
+Or go straight at it with Relate and your own Cypher, with none of this project's code
+in the way:
+
+```bash
+relate --json -d ./demo-store "MATCH (n) RETURN count(n) AS nodes"
+relate --json -d ./demo-store \
+  "MATCH (:Symbol {name:'splitPath'})<-[:CALLS*1..4]-(c:Symbol)
+   RETURN DISTINCT c.file, c.name LIMIT 20"
+```
+
+Everything in the README is checkable that way. `make graph` rebuilds the same graph from
+source into `hono-store/`; `demo-store/` is a frozen snapshot so a rebuild never churns
+the repo.
+
 ## Quickstart
 
 Requires Node 18+ and Python 3.9+.
