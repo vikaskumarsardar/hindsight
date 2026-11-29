@@ -2,6 +2,13 @@
 
 **A graph that remembers what your code did to you.**
 
+> Built for the [Relate by Neo4j Hackathon 2026](https://relate.devpost.com/) —
+> theme: *Context, Connected*.
+> **Judges:** a pre-built graph is committed, so you can query it in one command without
+> building anything — see [Inspect the graph](#inspect-the-graph-without-building-anything).
+> [DEMO.md](DEMO.md) lists every claim with the command that reproduces it, and
+> [VERIFIED.md](VERIFIED.md) carries a citation for every statement made about Relate.
+
 hindsight builds a graph of a TypeScript repository — symbols, calls, tests, commits — in
 [Relate](https://relatedb.ai), an embedded graph database, so a coding agent can answer
 questions that retrieval cannot:
