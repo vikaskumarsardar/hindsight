@@ -174,6 +174,50 @@ hindsight ships an MCP server. `.mcp.json` wires it into Claude Code; point
 Relate ships its own MCP server too, but it exposes Cypher. An agent does not want Cypher;
 it wants the three questions that need a graph.
 
+### Point it at your own project
+
+hindsight lives in one place and serves any number of repositories — one store per repo.
+From the hindsight checkout, build a graph for the project you are working on:
+
+```bash
+make graph REPO=/path/to/your-project STORE=/path/to/your-project-store
+```
+
+Then drop a `.mcp.json` into **your project** (not into hindsight), with absolute paths:
+
+```json
+{
+  "mcpServers": {
+    "hindsight": {
+      "command": "python3",
+      "args": ["-I", "/abs/path/to/hindsight/agent/server.py"],
+      "env": {
+        "HINDSIGHT_STORE": "/abs/path/to/your-project-store",
+        "HINDSIGHT_JOURNAL": "/abs/path/to/your-project/.hindsight-outcomes.jsonl"
+      }
+    }
+  }
+}
+```
+
+Restart your agent and the five tools answer about *your* code. On a three-file sample
+project the agent correctly reported `connect` as reachable from `listUsers` three hops
+away, found the test covering it, and surfaced the one `fix(db):` commit in its history.
+
+**Keeping it fresh.** Re-run the same `make graph` after you have changed code. It builds
+into a scratch store and swaps atomically, so an agent that is already connected keeps
+answering from the old store until it reconnects — you do not have to stop working. Add
+it to a post-commit hook if you want it automatic:
+
+```bash
+echo 'cd /abs/path/to/hindsight && make graph REPO=/abs/path/to/your-project STORE=/abs/path/to/your-project-store >/dev/null 2>&1 &' \
+  >> /abs/path/to/your-project/.git/hooks/post-commit
+chmod +x /abs/path/to/your-project/.git/hooks/post-commit
+```
+
+One store per repository — do not point two projects at the same store, or their graphs
+will merge and blast-radius answers will span both.
+
 **On the single-writer lease.** Relate refuses a second *writable* open, so the server
 holds the store read-only — which means you can re-ingest while the agent keeps running.
 This works only for a directory store; see above.
