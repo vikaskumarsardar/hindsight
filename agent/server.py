@@ -29,8 +29,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mcp.server.mcpserver import MCPServer
 from store import queries
 
-STORE = os.environ.get("HINDSIGHT_STORE", "./hono-store")
-JOURNAL = os.environ.get("HINDSIGHT_JOURNAL", "./outcomes.jsonl")
+# expanduser because these come from .mcp.json, which is JSON, not shell: a "~/..." value
+# is passed through literally and would otherwise be read as a directory named "~"
+# relative to wherever the agent happened to start the server.
+STORE = os.path.expanduser(os.environ.get("HINDSIGHT_STORE", "./hono-store"))
+JOURNAL = os.path.expanduser(os.environ.get("HINDSIGHT_JOURNAL", "./outcomes.jsonl"))
 
 server = MCPServer(
     name="hindsight",

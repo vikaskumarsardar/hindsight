@@ -235,7 +235,11 @@ placeholder paths if your team wants the config shared.
 
 Keeping the store outside the project — `STORE=~/.hindsight/stores/your-project` — avoids
 the third line entirely and keeps a regenerable, several-hundred-kilobyte directory out of
-your working tree.
+your working tree. The parent directories are created for you, and `~` works on the
+`make` command line because your shell expands it before `make` runs.
+
+`~` also works inside `.mcp.json`, because the server expands it — but nothing else in
+that file does, so keep the path to `agent/server.py` fully absolute.
 
 **On the single-writer lease.** Relate refuses a second *writable* open, so the server
 holds the store read-only — which means you can re-ingest while the agent keeps running.
