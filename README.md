@@ -218,6 +218,25 @@ chmod +x /abs/path/to/your-project/.git/hooks/post-commit
 One store per repository — do not point two projects at the same store, or their graphs
 will merge and blast-radius answers will span both.
 
+**What to add to your project's `.gitignore`.** Only two files ever appear in your
+project; the intermediate fact files are written into the hindsight checkout, which
+ignores them already.
+
+```gitignore
+# hindsight
+.hindsight-outcomes.jsonl   # per-developer journal, not shared state
+.mcp.json                   # contains absolute paths; see below
+*-store/                    # only if you keep the graph inside the project
+```
+
+`.mcp.json` is a judgement call. The paths in it are absolute, so a committed copy breaks
+for every other developer and for CI. Ignore it, and commit a `mcp.json.example` with
+placeholder paths if your team wants the config shared.
+
+Keeping the store outside the project — `STORE=~/.hindsight/stores/your-project` — avoids
+the third line entirely and keeps a regenerable, several-hundred-kilobyte directory out of
+your working tree.
+
 **On the single-writer lease.** Relate refuses a second *writable* open, so the server
 holds the store read-only — which means you can re-ingest while the agent keeps running.
 This works only for a directory store; see above.
