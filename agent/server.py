@@ -181,8 +181,18 @@ def record_outcome(symbol: str, outcome: str, detail: str = "", file_hint: str =
         # not an observation. Only scripts/watch.py, which runs the suite, writes measured.
         "selfReported": True,
     }
-    with open(JOURNAL, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry) + "\n")
+    try:
+        # The journal is configured by HINDSIGHT_JOURNAL and may point somewhere that
+        # does not exist yet. Create the directory rather than throwing a raw
+        # FileNotFoundError at the agent, and turn any other IO failure into a tool
+        # error it can act on -- a traceback tells a model nothing useful.
+        parent = os.path.dirname(os.path.abspath(JOURNAL))
+        os.makedirs(parent, exist_ok=True)
+        with open(JOURNAL, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+    except OSError as e:
+        return {"error": f"could not write the journal at {JOURNAL!r}: {e.strerror}",
+                "hint": "set HINDSIGHT_JOURNAL to a writable path"}
     return {"recorded": entry, "journal": os.path.abspath(JOURNAL)}
 
 

@@ -223,9 +223,21 @@ holds the store read-only — which means you can re-ingest while the agent keep
 This works only for a directory store; see above.
 
 `record_outcome` therefore appends to a JSONL journal rather than writing to the graph.
-It is crash-safe and append-only. *Folding that journal back into the graph as measured
-evidence is not implemented yet* — `scripts/watch.py` is the component that currently
-produces `measured` edges, by observing real test runs.
+`HINDSIGHT_JOURNAL` sets its path; the file and its directory are created on the first
+call, and one line is appended per call:
+
+```json
+{"ts":"2026-11-30T14:12:00Z","symbol":"connect","fileHint":"","outcome":"broke",
+ "detail":"changed the url format, listUsers started failing","selfReported":true}
+```
+
+`outcome` is one of `broke`, `fixed` or `verified`. Note `selfReported` rather than a
+confidence label: an agent saying a change worked is a claim, not an observation. Only
+`scripts/watch.py`, which actually runs the suite, writes `measured` edges.
+
+**Nothing reads the journal back yet.** It is an append-only record for a human to read;
+folding it into the graph is future work. If you never call `record_outcome`, the file is
+never created and you can ignore `HINDSIGHT_JOURNAL` entirely.
 
 ## Platform note
 
