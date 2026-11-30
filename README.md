@@ -241,9 +241,24 @@ your working tree. The parent directories are created for you, and `~` works on 
 `~` also works inside `.mcp.json`, because the server expands it — but nothing else in
 that file does, so keep the path to `agent/server.py` fully absolute.
 
-`REPO` and `STORE` can live anywhere: absolute or relative, inside or outside your home
-directory, on a different filesystem from each other, and in paths containing spaces.
-They do not need to be near the hindsight checkout or near each other.
+`REPO` and `STORE` can live anywhere: inside or outside your home directory, on different
+filesystems from each other, and in paths containing spaces. They do not need to be near
+the hindsight checkout or near each other.
+
+**Prefer absolute paths, or `~`.** A relative `STORE` works but means two different
+directories depending on who reads it: `make graph STORE=./x` resolves `./x` against the
+*hindsight checkout*, because that is where `make` runs, while the MCP server resolves it
+against wherever your agent starts it — usually your project root. The mismatch surfaces
+as a confusing "no such database".
+
+Rather than reason about it, let hindsight write the config:
+
+```bash
+make mcp-config STORE=~/.hindsight/stores/your-project PROJECT=~/code/your-project
+```
+
+That prints a complete `.mcp.json` with every path already absolute, and tells you on
+stderr how to build the store if it does not exist yet.
 
 **On the single-writer lease.** Relate refuses a second *writable* open, so the server
 holds the store read-only — which means you can re-ingest while the agent keeps running.
