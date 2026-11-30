@@ -3,11 +3,13 @@
 #
 # REPO/STORE are overridable:  make graph REPO=/path/to/repo STORE=./my-store
 
+EMPTY   :=
+SPACE   := $(EMPTY) $(EMPTY)
 TARGETS ?= .targets
 REPO    ?= $(TARGETS)/hono
 STORE   ?= ./hono-store
 # facts files are named after the repo, not the store
-NAME    ?= $(notdir $(REPO))
+NAME    ?= $(subst $(SPACE),_,$(notdir $(REPO)))
 PY      := python3 -I
 
 # A DIRECTORY store, not a single .rl file. Relate allows concurrent read-only readers
@@ -24,26 +26,26 @@ setup:    ## install Node and Python dependencies
 	pip install --target ./pylib "relate-db>=1.2,<2" "mcp>=1.2,<3"
 
 target:   ## clone the demo repo (hono) if it is not already here
-	@test -d $(REPO) || (mkdir -p $(TARGETS) && \
-		git clone --filter=blob:none --quiet https://github.com/honojs/hono.git $(REPO))
+	@test -d "$(REPO)" || (mkdir -p "$(TARGETS)" && \
+		git clone --filter=blob:none --quiet https://github.com/honojs/hono.git "$(REPO)")
 	@echo "target repo: $(REPO)"
 
 parse:    ## extract symbols and calls from REPO
-	node parser/parse.mjs $(REPO) out-$(NAME).json
+	node parser/parse.mjs "$(REPO)" "out-$(NAME).json"
 
 history:  ## mine git history from REPO
-	$(PY) ingest/history.py $(REPO) out-$(NAME)-history.json 1500
+	$(PY) ingest/history.py "$(REPO)" "out-$(NAME)-history.json" 1500
 
 coverage: ## derive test coverage edges
-	$(PY) ingest/coverage.py out-$(NAME).json out-$(NAME)-coverage.json
+	$(PY) ingest/coverage.py "out-$(NAME).json" "out-$(NAME)-coverage.json"
 
 causal:   ## mine break/fix pairs from conventional commits
-	$(PY) ingest/causal.py out-$(NAME)-history.json out-$(NAME)-causal.json
+	$(PY) ingest/causal.py "out-$(NAME)-history.json" "out-$(NAME)-causal.json"
 
 load:     ## load every fact file into STORE (merge; does not remove stale nodes)
 	@set -e; for f in out-$(NAME).json out-$(NAME)-history.json \
 	                  out-$(NAME)-coverage.json out-$(NAME)-causal.json; do \
-		if [ -f $$f ]; then $(PY) ingest/load.py $$f $(STORE); fi; \
+		if [ -f "$$f" ]; then $(PY) ingest/load.py "$$f" "$(STORE)"; fi; \
 	done
 
 # A rebuild, not a merge. Symbol ids embed the declaration line, so re-ingesting a repo
@@ -51,29 +53,29 @@ load:     ## load every fact file into STORE (merge; does not remove stale nodes
 # ghost symbols that still answer queries. Building into a scratch store and swapping
 # keeps an already-connected reader alive on the old directory until it reconnects.
 rebuild:  ## load into a scratch store and swap it in atomically
-	@rm -rf $(STORE).new
+	@rm -rf "$(STORE).new"
 	@set -e; for f in out-$(NAME).json out-$(NAME)-history.json \
 	                  out-$(NAME)-coverage.json out-$(NAME)-causal.json; do \
-		if [ -f $$f ]; then $(PY) ingest/load.py $$f $(STORE).new; fi; \
+		if [ -f "$$f" ]; then $(PY) ingest/load.py "$$f" "$(STORE).new"; fi; \
 	done
-	@rm -rf $(STORE).old
-	@if [ -e $(STORE) ]; then mv $(STORE) $(STORE).old; fi
-	@mv $(STORE).new $(STORE)
-	@rm -rf $(STORE).old
+	@rm -rf "$(STORE).old"
+	@if [ -e "$(STORE)" ]; then mv "$(STORE)" "$(STORE).old"; fi
+	@mv "$(STORE).new" "$(STORE)"
+	@rm -rf "$(STORE).old"
 	@echo "swapped in a freshly built $(STORE)"
 
 graph: target parse history coverage causal rebuild  ## full pipeline: REPO -> STORE
-	@$(PY) store/queries.py $(STORE)
+	@$(PY) store/queries.py "$(STORE)"
 
 query:    ## blast radius: make query SYM=text FILE=src/context.ts
-	$(PY) store/queries.py $(STORE) $(SYM) $(FILE)
+	$(PY) store/queries.py "$(STORE)" $(SYM) $(FILE)
 
 test:     ## run the unit tests
 	$(PY) tests/test_ingest.py
 
 watch:    ## run the suite, record measured BROKE/FIXED_BY, load them into STORE
 	-$(PY) scripts/watch.py
-	@if [ -f out-watch.json ]; then $(PY) ingest/load.py out-watch.json $(STORE); fi
+	@if [ -f out-watch.json ]; then $(PY) ingest/load.py out-watch.json "$(STORE)"; fi
 
 demo:     ## play the recorded demo end to end (PACE=0 to check it, PACE=2 to narrate)
 	@./scripts/demo.sh
