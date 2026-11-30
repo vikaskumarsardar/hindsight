@@ -108,6 +108,13 @@ property, if any Relate API call is used that is not documented in `VERIFIED.md`
 LLM client is ever imported into the ingest path. It checks the store, not just the source
 text.
 
+## See it run
+
+```bash
+make demo        # plays the whole thing, ~74 seconds, no typing
+make record      # the same, captured to ~/Videos/hindsight-demo.mp4
+```
+
 ## Inspect the graph without building anything
 
 A pre-built store of [hono](https://github.com/honojs/hono) is committed as

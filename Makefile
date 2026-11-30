@@ -16,7 +16,7 @@ PY      := python3 -I
 # against a directory store but returns "storage locked" for a single file, and the MCP
 # server must be able to read while an ingest writes. Measured both ways: VERIFIED.md.
 
-.PHONY: help setup target parse history coverage causal load rebuild graph query watch inspect demo link mcp-config gate test clean
+.PHONY: help setup target parse history coverage causal load rebuild graph query watch inspect demo record link mcp-config gate test clean
 
 help:
 	@grep -E '^[a-z-]+:.*?##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/' | expand -t26
@@ -86,6 +86,9 @@ link:     ## one-shot setup: build a project's graph AND write its .mcp.json
 
 mcp-config: ## print .mcp.json for a project: make mcp-config STORE=... PROJECT=...
 	@./scripts/mcp-config.sh "$(STORE)" "$(if $(PROJECT),$(PROJECT),$(REPO))"
+
+record:   ## record the demo to a video file: make record [OUT=~/Videos/x.mp4]
+	@./scripts/record.sh "$(if $(OUT),$(OUT),$(HOME)/Videos/hindsight-demo.mp4)"
 
 demo:     ## play the recorded demo end to end (PACE=0 to check it, PACE=2 to narrate)
 	@./scripts/demo.sh

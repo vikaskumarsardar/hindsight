@@ -16,7 +16,7 @@ d() { printf '\033[2m%s\033[0m\n' "$*"; }        # dim caption
 p() { [ "$PACE" = 0 ] || sleep "$(echo "$1 * $PACE" | bc -l)"; }
 run() { printf '\033[1;32m$ %s\033[0m\n' "$*"; eval "$@"; }
 
-clear
+clear 2>/dev/null || true   # harmless when there is no TTY, e.g. piped output
 b "hindsight — a graph that remembers what your code did to you"
 d "Relate by Neo4j Hackathon 2026 · theme: Context, Connected"
 echo; p 3
