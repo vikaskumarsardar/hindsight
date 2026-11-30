@@ -176,47 +176,33 @@ it wants the three questions that need a graph.
 
 ### Point it at your own project
 
-hindsight lives in one place and serves any number of repositories — one store per repo.
-From the hindsight checkout, build a graph for the project you are working on:
+hindsight lives in one checkout and serves any number of repositories, one store each.
+From the hindsight directory:
 
 ```bash
-make graph REPO=/path/to/your-project STORE=/path/to/your-project-store
+make link REPO=~/code/my-project STORE=~/.hindsight/stores/my-project
 ```
 
-Then drop a `.mcp.json` into **your project** (not into hindsight), with absolute paths:
+That builds the graph at `STORE` and writes `~/code/my-project/.mcp.json` pointing at it,
+with every path already absolute. Restart your agent in the project and the five tools
+answer about your code.
 
-```json
-{
-  "mcpServers": {
-    "hindsight": {
-      "command": "python3",
-      "args": ["-I", "/abs/path/to/hindsight/agent/server.py"],
-      "env": {
-        "HINDSIGHT_STORE": "/abs/path/to/your-project-store",
-        "HINDSIGHT_JOURNAL": "/abs/path/to/your-project/.hindsight-outcomes.jsonl"
-      }
-    }
-  }
-}
-```
-
-Restart your agent and the five tools answer about *your* code. On a three-file sample
-project the agent correctly reported `connect` as reachable from `listUsers` three hops
-away, found the test covering it, and surfaced the one `fix(db):` commit in its history.
-
-**Keeping it fresh.** Re-run the same `make graph` after you have changed code. It builds
-into a scratch store and swaps atomically, so an agent that is already connected keeps
-answering from the old store until it reconnects — you do not have to stop working. Add
-it to a post-commit hook if you want it automatic:
+**When your code changes,** re-run the same line. The config does not change, and the
+rebuild swaps atomically, so an agent that is already connected keeps answering until it
+reconnects. For automatic refresh, add it to a post-commit hook:
 
 ```bash
-echo 'cd /abs/path/to/hindsight && make graph REPO=/abs/path/to/your-project STORE=/abs/path/to/your-project-store >/dev/null 2>&1 &' \
-  >> /abs/path/to/your-project/.git/hooks/post-commit
-chmod +x /abs/path/to/your-project/.git/hooks/post-commit
+echo 'make -C /abs/path/to/hindsight link REPO=~/code/my-project STORE=~/.hindsight/stores/my-project >/dev/null 2>&1 &' \
+  >> ~/code/my-project/.git/hooks/post-commit
+chmod +x ~/code/my-project/.git/hooks/post-commit
 ```
 
-One store per repository — do not point two projects at the same store, or their graphs
-will merge and blast-radius answers will span both.
+The two paths are the only choices: `REPO` is the project you are coding in, `STORE` is
+where its graph lives. One store per repository — pointing two projects at one store
+merges their graphs and makes blast radius span both.
+
+If you would rather write the config yourself, `make mcp-config STORE=... PROJECT=...`
+prints it to stdout instead of installing it, and `make graph` builds the store alone.
 
 **What to add to your project's `.gitignore`.** Only two files ever appear in your
 project; the intermediate fact files are written into the hindsight checkout, which
