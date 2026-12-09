@@ -122,6 +122,29 @@ Per-test runtime coverage with real attribution; a WebAssembly build so the grap
 a browser tab with no install; folding the agent's own `record_outcome` journal back into
 the graph as measured evidence.
 
+## AI tools used
+
+Disclosed as Section 3 of the Official Rules requires.
+
+**Claude Code (Claude Opus 5)** wrote most of the source in this repository, working from
+`PLAN.md` phase by phase under direction. Two further review passes were run by agents
+given the code but not the authoring rationale; they found 35 defects, and the three most
+instructive are written up under *Challenges* above. The design decisions, the trust model,
+and the choice to delete rather than patch the coverage importer are recorded in
+`VERIFIED.md` and the commit history, which is deliberately legible.
+
+**No AI model runs in the project itself.** Every graph edge comes from the TypeScript
+checker, git history, or an observed test run. `make gate` fails the build if an LLM client
+is imported anywhere in the ingest path — that check exists because "no model guessed this
+edge" is the project's central claim, and a claim a reader has to take on faith is worth
+little.
+
+## API keys
+
+**None needed.** hindsight uses no LLM and no paid service, so there is nothing for a judge
+to sign up for and no key to enter. The demo store is committed, so `make demo` runs with no
+build and no network.
+
 ## Built with
 
-Relate 1.2.0 · Python (`relate-db`, PEP 249) · Node 24 + ts-morph · MCP 2.x · Cypher 25
+Relate (`relate-db`, pinned `>=1.2,<2`; verified on 1.2.0 and 1.3.0) · Python PEP 249 DB-API · Node 24 + ts-morph · MCP 2.x · Cypher 25
