@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Plays the demo end to end so recording needs no typing and no improvisation.
 #
-#   PACE=1 ./scripts/demo.sh     # normal, ~95 seconds — hit record, then run this
+#   PACE=1 ./scripts/demo.sh     # normal, ~87 seconds — hit record, then run this
+#   PACE=1.2 ./scripts/demo.sh   # ~102s: the recording pace. The rules cap video at 2 min.
 #   PACE=0 ./scripts/demo.sh     # no pauses, to check it still works
 #   PACE=2 ./scripts/demo.sh     # slower, if you are narrating live
 #
@@ -56,6 +57,20 @@ p 10
 d "No LLM may be imported into the ingest path. Every evidence edge must carry a"
 d "confidence label, checked in the store. No Relate API may be used unless a test"
 d "actually exercises it. Unresolvable calls are dropped, so the numbers are a floor."
+p 7
+
+echo; b "5. Point it at your own code"
+d "One command builds a project's graph and wires the agent in that project to it:"
+echo
+printf '\033[1;32m  make link REPO=~/code/your-project STORE=~/.hindsight/stores/your-project\033[0m\n'
+echo
+d "It writes that project's .mcp.json for you. Shown here against the demo store,"
+d "since the path above is an example:"
+echo
+run "make --no-print-directory mcp-config STORE=./demo-store PROJECT=~/code/your-project"
+p 6
+d "The store lives outside the repo, so nothing needs to be gitignored."
+
 echo; p 5
 b "github.com/vikaskumarsardar/hindsight"
 p 3

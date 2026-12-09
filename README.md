@@ -111,8 +111,9 @@ text.
 ## See it run
 
 ```bash
-make demo        # plays the whole thing, ~74 seconds, no typing
-make record      # the same, captured to ~/Videos/hindsight-demo.mp4
+make demo        # plays the whole thing, ~87 seconds, no typing
+make record      # the same, screen-captured to ~/Videos/hindsight-demo.mp4 (X11 only)
+make render-demo # renders the same output to video on any display server
 ```
 
 ## Inspect the graph without building anything
