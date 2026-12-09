@@ -25,7 +25,7 @@ commits — in Relate, and exposes three questions over MCP:
    history.
 
 On hono: 11,373 nodes, 25,403 relationships, built in ~15 seconds. The blast radius of
-`splitPath` — eight lines that split a string on `/` — returns in ~70ms and reaches the
+`splitPath` — eight lines that split a string on `/` — returns in 74-88ms across runs and reaches the
 router, three middlewares and the framework core four hops away, through files that never
 mention it.
 
@@ -68,7 +68,7 @@ Re-ingest needed the same care. Symbol ids embed the declaration line and loadin
 line, still answering queries. `make graph` now builds into a scratch store and swaps it
 in atomically, which also keeps a connected reader alive on the old directory.
 
-A 4-hop traversal over 11,373 nodes returns in about 70ms, and the whole graph builds in
+A 4-hop traversal over 11,373 nodes returns in 74-88ms over five runs, and the whole graph builds in
 roughly 15 seconds.
 
 ## Scope and limits
@@ -117,7 +117,7 @@ hand-verified it against the source.
 - **It runs for a judge in three commands**, with no API key, no account and no network
   after the clone. The Relate store is committed, so there is nothing to build.
 - **11,373 nodes and 25,403 relationships** built from hono in about 15 seconds, and a
-  4-hop traversal answers in ~77ms.
+  4-hop traversal answers in 74-88ms.
 - **The trust rules are enforced by `make gate`, not promised in a README.** It fails the
   build if an evidence edge reaches the store without a confidence label, if a Relate API
   is used that no test exercises, or if an LLM client is imported into the ingest path —

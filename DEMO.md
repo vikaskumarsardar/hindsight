@@ -1,79 +1,134 @@
-# Demo script — 1:50
+# Every claim, and the command that reproduces it
 
-Shot on the real [hono](https://github.com/honojs/hono) repository. Every number below is
-reproducible from a clean checkout with `make setup && make target && make graph`.
+Each number below was produced by the command beside it, against the committed
+`demo-store/` (hono) or `hindsight-store/` (this repository). Nothing here is quoted from
+an older run: if a figure drifts, the command is the authority, not this file.
+
+Setup is one line, and needs no network after the clone:
+
+```bash
+pip install --target ./pylib "relate-db>=1.2,<2"
+```
 
 ---
 
-**0:00–0:18 — the problem**
+## The graph
 
-> "You're about to change a function. Your agent greps for its name, finds the obvious
-> callers, and says it looks safe. It isn't — because the thing that actually breaks is
-> four calls away, in a file that never mentions the function you touched."
-
-Screen: `src/utils/url.ts`, cursor on `splitPath` at line 8 — eight lines that split a
-string on `/`.
-
-**0:18–0:35 — what it is**
-
-> "hindsight builds a graph of your repo — symbols, calls, tests, commits — inside Relate,
-> an embedded graph database. No server. It runs in your process, and your agent queries
-> it over MCP."
-
-Screen: tail of `make graph`, ending on `11,373 nodes / 25,403 relationships`.
-
-**0:35–1:05 — query 1: what breaks**
+| Claim | Command |
+|---|---|
+| 11,373 nodes · 25,403 relationships | `make inspect` |
+| 627 files · 6,659 symbols · 2,587 tests · 1,500 commits | `make inspect` |
+| 8,373 `CALLS` · 807 `IMPORTS` · 4,978 `COVERS` · 3,962 `TOUCHED` | `make inspect` |
 
 ```
-$ make query SYM=splitPath FILE=src/utils/url.ts
-
-blast radius of splitPath  (src/utils/url.ts:8)
-  13 production callers · 140 tests will exercise it · 60.7ms
-  ...
-  4 hops — defaultReplaceRequest   src/hono-base.ts:386
-           conditions              src/middleware/combine/index.ts:163
+$ make inspect
+store ./demo-store:
+  File         627
+  Symbol       6,659
+  Test         2,587
+  Commit       1,500
+  CALLS        8,373
+  DEFINED_IN   6,659
+  IMPORTS      807
+  COVERS       4,978
+  TOUCHED      3,962
+  FIXES        624
+  BROKE        0
+  FIXED_BY     0
 ```
 
-> "Thirteen production callers. A string utility reaches the router, three middlewares,
-> and the framework core — four hops out. Sixty milliseconds. And separately: 140 tests
-> will exercise this change, which is what you actually want to run."
+The node and relationship totals are the sums of those lines: 627 + 6,659 + 2,587 + 1,500
+= **11,373 nodes**, and 8,373 + 6,659 + 807 + 4,978 + 3,962 + 624 = **25,403
+relationships**.
 
-**1:05–1:20 — query 2: which tests**
+## What breaks if I change `splitPath`
 
-> "Eighty-three named tests reach it. By name, through the call graph, without running
-> anything."
-
-Screen: real test titles scrolling.
-
-**1:20–1:42 — query 3: has this broken before**
-
-```
-fix 212c64f2  fix(context): revert PR #4707
-  ^ suspect a340a25f  perf(context): use createResponseInstance
-    3.8d apart · heuristic · conventional-fix
+```bash
+make inspect SYM=splitPath FILE=src/utils/url.ts
 ```
 
-> "A performance change, reverted 3.8 days later. Mined from 1,500 commits. It's labelled
-> *heuristic* — git knows a commit said `fix:`, not that one caused the other. When
-> hindsight watches a test actually go red and then green, that edge is labelled
-> *measured*. The graph never blurs the two."
+| Claim | Value |
+|---|---|
+| Production callers within 4 hops | **13** |
+| Tests that reach it | **120** |
+| Test helpers | **43** |
+| Query time, five consecutive runs | **74.1 · 80.4 · 81.1 · 81.5 · 87.5 ms** |
+| Deepest hop | **4** — `src/hono-base.ts:386`, `src/middleware/mount/index.ts:22` |
 
-**1:42–1:50 — trust, enforced**
+`splitPath` is eight lines in `src/utils/url.ts` that split a string on `/`. Four hops out
+it reaches the router, three middlewares and the framework core, through files that never
+mention it.
 
-Screen: `make gate` scrolling its checks, ending on `PASS`.
+## Which tests catch you
 
-> "Every edge comes from the TypeScript checker, coverage or git — never from a model.
-> That is not a promise, it is a build check: the gate fails if an LLM is imported into
-> the ingest path, if an evidence edge reaches the store without a confidence label, or if
-> any Relate API is used that no test actually exercises. Unresolvable calls are dropped,
-> so these numbers are a floor, not a guess."
+`depth` is a real boundary, not a formality:
 
----
+| Depth | Tests reached |
+|---|---|
+| 4 (default) | **120** |
+| 5 | **136** — the extra 16 are `src/middleware/mount/index.test.ts` |
 
-## Recording notes
+`blast_radius` and `tests_covering` use the same window, so their answers agree.
 
-- 1280×720; terminal font large enough to read on a phone.
-- Pre-build the store. Cut to the last three lines of `make graph`, don't film 15 seconds
-  of scrolling.
-- The 4-hops beat is the moment of the video. Pause on it.
-- Don't narrate architecture. Judges can read the README.
+## Has it broken before
+
+```bash
+make inspect SYM=splitPath FILE=src/utils/url.ts     # prints prior breakages too
+```
+
+Three mined fix/suspect pairs on `src/utils/url.ts`, **every one labelled `heuristic`** —
+git knows a commit message said `fix:`, not that one change caused the other. All three
+are about neighbouring functions (`tryDecodeURIComponent`, `tryDecodeURI`, `getPath`)
+rather than `splitPath` itself, and the output says so rather than hiding it.
+
+## Measured, not mined
+
+`demo-store/` holds **zero** `BROKE` / `FIXED_BY` edges. Those are written only when
+`scripts/watch.py` observes a test go red then green, which means running the target
+repository's suite — and hono's needs its dev dependencies installed. The real measured
+pair is in `hindsight-store/`, from the watcher running this project's own tests:
+
+```bash
+PYTHONPATH=./pylib python3 - <<'EOF'
+import relate
+c = relate.connect("./hindsight-store", read_only=True)
+for row in c.execute("""MATCH (t:Test)-[r:BROKE|FIXED_BY]-(k:Commit)
+                        RETURN type(r) AS edge, r.confidence AS confidence,
+                               k.id AS state, t.name AS test""").fetchall():
+    print(row)
+c.close()
+EOF
+```
+
+```
+{'edge': 'BROKE',    'confidence': 'measured', 'state': 'worktree:8aaaab4+1373cc18', ...}
+{'edge': 'FIXED_BY', 'confidence': 'measured', 'state': 'worktree:8aaaab4+a5ac9b91', ...}
+```
+
+Two distinct working trees on the same HEAD. Keying on the sha alone would record one
+commit as having both broken and fixed the same test.
+
+## The gate
+
+```bash
+make gate
+```
+
+| Check | Result |
+|---|---|
+| Evidence edges labelled, `demo-store` | **5,602 / 5,602** |
+| Evidence edges labelled, `hindsight-store` | **2 / 2** |
+| Unit tests | **28 passed** |
+| Native Relate gates (Python) | **8 passed, 0 failed** |
+| WASM gates (Node) | **6 passed, 0 failed** |
+
+It fails the build if an evidence edge reaches the store without a confidence property, if
+a Relate API is used that no test in `phase0/` exercises, or if an LLM client is imported
+anywhere in the ingest path. It checks the store, not the source text.
+
+## The demo
+
+```bash
+make demo          # ~87 seconds, no typing
+make render-demo   # the same, rendered to video on any display server
+```
