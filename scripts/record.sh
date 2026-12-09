@@ -15,6 +15,24 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "ffmpeg not found. Install it, or record with OBS and run: make demo" >&2
   exit 1
 fi
+# DISPLAY is set under Wayland too, via XWayland, but x11grab then captures XWayland's
+# root window -- which is empty. The result is a correctly-sized, correctly-timed video
+# of pure black, with no error. Refuse instead of producing that.
+if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  cat >&2 <<'MSG'
+This is a Wayland session, and ffmpeg's x11grab cannot capture it: it would write a
+video of pure black without reporting any error.
+
+Two ways forward:
+
+  1. OBS (installed): add a "Screen Capture (PipeWire)" source, start recording,
+     then run `make demo` in a maximised terminal and stop when it ends.
+
+  2. `make render-demo` — renders the real demo output to a video without capturing
+     the screen at all. Works on any display server.
+MSG
+  exit 1
+fi
 if [ -z "${DISPLAY:-}" ]; then
   echo "No DISPLAY set — this needs a desktop session. Record with OBS instead." >&2
   exit 1
