@@ -79,6 +79,14 @@ roughly 15 seconds.
   the rest go to dependencies or cannot be resolved by the checker (dynamic dispatch,
   dependency injection, event emitters). Those are dropped rather than guessed, so the
   graph under-reports rather than inventing. Every run prints the breakdown.
+- **The committed hono store has no `measured` causal edges.** `demo-store/` carries 624
+  `FIXES` edges, all `heuristic` — mined from commit messages. `BROKE` / `FIXED_BY` are
+  written only when `scripts/watch.py` watches a test go red then green, which means
+  running the target repo's suite; hono's needs its dev dependencies, and a store that
+  clones and queries with no build and no network is worth more. The real measured pair is
+  in `hindsight-store/`, committed at 52K, produced by the watcher on this project's own
+  tests. We would rather ship one observed edge and label the rest honestly.
+
 - **`record_outcome` journals but does not yet fold back.** `scripts/watch.py` is what
   currently produces `measured` edges, by observing real test runs.
 

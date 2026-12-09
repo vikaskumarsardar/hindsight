@@ -16,5 +16,6 @@ out-watch.json
 .targets/
 *-store/
 !demo-store/
+!hindsight-store/
 *-store.new/
 *-store.old/

@@ -130,15 +130,65 @@ Or go straight at it with Relate and your own Cypher, with none of this project'
 in the way:
 
 ```bash
-relate --json -d ./demo-store "MATCH (n) RETURN count(n) AS nodes"
-relate --json -d ./demo-store \
-  "MATCH (:Symbol {name:'splitPath'})<-[:CALLS*1..4]-(c:Symbol)
-   RETURN DISTINCT c.file, c.name LIMIT 20"
+PYTHONPATH=./pylib python3 - <<'EOF'
+import relate
+c = relate.connect("./demo-store", read_only=True)
+print(c.execute("MATCH (n) RETURN count(n) AS nodes").fetchall())
+print(c.execute("""MATCH (:Symbol {name:'splitPath'})<-[:CALLS*1..4]-(s:Symbol)
+                   RETURN DISTINCT s.file, s.name LIMIT 20""").fetchall())
+c.close()
+EOF
 ```
+
+Relate also ships a `relate` command-line client, but the PyPI wheel installed above is
+the embedded library only — it provides no `relate` binary, so the snippets here use the
+DB-API that `pip install relate-db` does give you.
 
 Everything in the README is checkable that way. `make graph` rebuilds the same graph from
 source into `hono-store/`; `demo-store/` is a frozen snapshot so a rebuild never churns
 the repo.
+
+### What is in each committed store
+
+| Store | Built from | Measured causal edges (`BROKE` / `FIXED_BY`) |
+|---|---|---|
+| `demo-store/` | hono — 627 files, 6,659 symbols, 1,500 commits | **none** |
+| `hindsight-store/` | this repository | **one pair**, observed by `scripts/watch.py` |
+
+`demo-store` carries 624 `FIXES` edges and every one is `confidence: "heuristic"` — git
+knows a commit message said `fix:`, not that one change caused the other. It carries
+**zero** `BROKE` / `FIXED_BY` edges, because those are written only when
+`scripts/watch.py` watches a test go red and then green, and that means running the target
+repository's suite. hono's suite needs its dev dependencies installed, which would defeat
+the point of a store you can clone and query with no build and no network.
+
+So the measured pair lives in `hindsight-store/` instead, produced by running this
+project's own tests under the watcher. It is committed too, at 52K:
+
+```bash
+PYTHONPATH=./pylib python3 - <<'EOF'
+import relate
+c = relate.connect("./hindsight-store", read_only=True)
+for row in c.execute("""MATCH (t:Test)-[r:BROKE|FIXED_BY]-(k:Commit)
+                        RETURN type(r) AS edge, r.confidence AS confidence,
+                               k.id AS state, t.name AS test""").fetchall():
+    print(row)
+c.close()
+EOF
+```
+
+```
+{'edge': 'BROKE',     'confidence': 'measured', 'state': 'worktree:8aaaab4+1373cc18', ...}
+{'edge': 'FIXED_BY',  'confidence': 'measured', 'state': 'worktree:8aaaab4+a5ac9b91', ...}
+```
+
+Note `state`, not a commit sha. Both of those working trees sit on the same HEAD, and an
+earlier version keyed on the sha alone — which recorded *one commit* as having both broken
+and fixed the same test, stamped `measured`. A break and its fix now get distinguishable
+identities, so the graph cannot contradict itself.
+
+One real measured edge pair, said plainly, beats a thousand fabricated ones. The runtime
+coverage importer that invented `measured` evidence was deleted for the same reason.
 
 ## Quickstart
 
@@ -174,10 +224,15 @@ hindsight ships an MCP server. `.mcp.json` wires it into Claude Code; point
 | Tool | Answers |
 |---|---|
 | `blast_radius(symbol, file_hint?, depth?)` | what breaks if I change this |
-| `tests_covering(symbol, file_hint?)` | which named tests reach it (all `static`) |
+| `tests_covering(symbol, file_hint?, depth?)` | which named tests reach it (all `static`) |
 | `prior_breakages(symbol, file_hint?)` | has this broken before, and what fixed it |
 | `record_outcome(symbol, outcome, detail?)` | log what actually happened |
 | `graph_summary()` | what is in the store |
+
+`depth` defaults to 4 hops and is a real boundary, not a formality: `splitPath` reaches
+120 tests at depth 4 and 136 at depth 5, the extra 16 being `src/middleware/mount`.
+Both tools use the same window, so their answers agree — widen it when you want the
+long tail.
 
 Relate ships its own MCP server too, but it exposes Cypher. An agent does not want Cypher;
 it wants the three questions that need a graph.

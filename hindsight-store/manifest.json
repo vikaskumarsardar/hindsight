@@ -1,0 +1,129 @@
+{
+  "format_version": 5,
+  "next_node_id": 3,
+  "next_rel_id": 2,
+  "checkpoint_lsn": 8,
+  "commit_ts": 8,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-4e8575c64772e1460abb7e6d22c5aae6.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 3,
+      "bytes": 1875
+    }
+  ],
+  "rel_parts": [
+    {
+      "path": "relationships/0-262144-37ab48ec2447f4c782c1857b204f15d2.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 2,
+      "bytes": 1721
+    }
+  ],
+  "bytes_per_node": 625.0,
+  "bytes_per_rel": 860.4999999999999,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "Commit_id",
+      "label": "Commit",
+      "property": "id"
+    },
+    {
+      "name": "File_id",
+      "label": "File",
+      "property": "id"
+    },
+    {
+      "name": "Symbol_id",
+      "label": "Symbol",
+      "property": "id"
+    },
+    {
+      "name": "Test_id",
+      "label": "Test",
+      "property": "id"
+    }
+  ],
+  "constraints": [],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "Commit_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Commit"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "File_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "File"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "Symbol_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "Test_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Test"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "Commit_id": {},
+      "File_id": {},
+      "Symbol_id": {},
+      "Test_id": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}
