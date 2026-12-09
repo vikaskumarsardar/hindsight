@@ -90,7 +90,7 @@ roughly 15 seconds.
 - **`record_outcome` journals but does not yet fold back.** `scripts/watch.py` is what
   currently produces `measured` edges, by observing real test runs.
 
-## Challenges
+## Challenges we ran into
 
 **Trust was the whole problem.** A graph is worth as much as its worst edge, and wrong
 edges look exactly like right ones. Two independent reviews — run by agents that never saw
@@ -112,6 +112,23 @@ because a class property and a module-level constant with the same name had been
 The demo number was an artifact of the bug. We found a real five-hop chain instead, and
 hand-verified it against the source.
 
+## Accomplishments that we're proud of
+
+- **It runs for a judge in three commands**, with no API key, no account and no network
+  after the clone. The Relate store is committed, so there is nothing to build.
+- **11,373 nodes and 25,403 relationships** built from hono in about 15 seconds, and a
+  4-hop traversal answers in ~77ms.
+- **The trust rules are enforced by `make gate`, not promised in a README.** It fails the
+  build if an evidence edge reaches the store without a confidence label, if a Relate API
+  is used that no test exercises, or if an LLM client is imported into the ingest path —
+  and it checks the store, not the source text.
+- **We deleted the runtime-coverage importer rather than patch it** when it turned out to
+  be stamping `measured` on code that never ran. Code that can invent evidence is worse
+  than no code.
+- **Two independent reviews found 35 defects and every one was fixed**, including a
+  symbol-identity bug that had been silently merging 703 ids on hono — one of them holding
+  179 declarations.
+
 ## What we learned
 
 Separate what you observed from what you inferred, and never let one overwrite the other.
@@ -124,7 +141,7 @@ on the same property reads the value `+=` just wrote, because Cypher `SET` claus
 in order. It looked correct and did nothing. It now has a regression test that loads a
 real store twice and asserts the result.
 
-## What's next
+## What's next for hindsight
 
 Per-test runtime coverage with real attribution; a WebAssembly build so the graph opens in
 a browser tab with no install; folding the agent's own `record_outcome` journal back into
