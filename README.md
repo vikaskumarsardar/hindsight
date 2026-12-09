@@ -74,6 +74,32 @@ resolve (dynamic dispatch, built-ins, type-only positions). Those are dropped ra
 guessed, so the graph under-reports rather than inventing. `node parser/parse.mjs` prints
 the breakdown on every run.
 
+## How it uses Relate
+
+**Mode: directory store.** Not in-memory, and not a single-file `.rl`.
+
+| | |
+|---|---|
+| Persistent store in this repo | **`demo-store/`** — hono, 11,373 nodes / 25,403 relationships, 896K |
+| Second store, also committed | **`hindsight-store/`** — this repo's own measured break/fix pair, 52K |
+| Binding | `relate-db` on PyPI, the PEP 249 DB-API — `relate.connect(path, read_only=…)` |
+| Dialect | Cypher 25, including variable-length traversal `-[:CALLS*1..4]-` |
+
+**Why a directory and not a single file.** Relate enforces a single-writer lease. The MCP
+server has to keep answering an agent's questions *while* an ingest rewrites the graph,
+so it opens the store read-only. A directory store accepts concurrent read-only readers;
+a single-file `.rl` returns `storage locked` to them as well. We shipped `.rl` first and
+every MCP call failed during an ingest. Measured both ways, written up in
+[VERIFIED.md](VERIFIED.md), and a gate now pins the behaviour so it cannot regress.
+
+**Why embedded at all.** The graph is files on disk — no server to deploy, no port, no
+credentials. That is what lets the store be committed to the repository, so a judge can
+clone and query it with no build and no network, and what lets a developer keep one graph
+per project under `~/.hindsight/stores/` without running anything.
+
+Relate also ships its own MCP server, which exposes Cypher. An agent does not want Cypher;
+it wants the three questions that need a graph. hindsight is that layer.
+
 ## Trust: where every edge comes from
 
 A graph is only worth as much as its worst edge. Nothing here is inferred by a language
