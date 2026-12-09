@@ -32,7 +32,9 @@ p 7
 echo; b "2. What breaks if I change this?"
 d "splitPath is eight lines that split a string on '/'."
 echo
-run "$PY store/queries.py ./demo-store splitPath src/utils/url.ts"
+# head -22 stops at "tests reaching it": the prior-breakages block this also prints
+# is beat 3's subject, and without the cut it pushes the headline off a 24-row screen.
+run "$PY store/queries.py ./demo-store splitPath src/utils/url.ts | head -22"
 p 12
 d "Four hops out it reaches the router, three middlewares and the framework core —"
 d "through files that never mention splitPath. Grep cannot find that."
