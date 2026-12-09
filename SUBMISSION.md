@@ -130,6 +130,46 @@ Per-test runtime coverage with real attribution; a WebAssembly build so the grap
 a browser tab with no install; folding the agent's own `record_outcome` journal back into
 the graph as measured evidence.
 
+## Setup instructions (for a judge)
+
+Requires Python 3.9+ and, only if you want to rebuild the graph, Node 18+.
+No API key, no account, no network after the clone.
+
+**Fastest path — query the committed graph, nothing to build:**
+
+```bash
+git clone https://github.com/vikaskumarsardar/hindsight && cd hindsight
+pip install --target ./pylib "relate-db>=1.2,<2"
+make inspect SYM=splitPath FILE=src/utils/url.ts
+```
+
+That reads `demo-store/`, a Relate directory store of [hono](https://github.com/honojs/hono)
+committed to the repo — 11,373 nodes, 25,403 relationships, 896K.
+
+**See the whole thing, 87 seconds, no typing:**
+
+```bash
+make demo
+```
+
+**Rebuild from source, or point it at your own repository:**
+
+```bash
+make setup                  # npm + pip dependencies
+make link REPO=/path/to/your/repo STORE=~/.hindsight/stores/yourrepo
+```
+
+`make link` builds the graph and writes that project's `.mcp.json`, so an MCP-capable
+agent started in it gets the five tools immediately.
+
+**Verify the claims rather than trusting them:**
+
+```bash
+make gate                   # fails the build if any evidence edge is unlabelled,
+                            # if an undocumented Relate API is used, or if an LLM
+                            # client is imported into the ingest path
+```
+
 ## AI tools the project uses
 
 **None, and no API keys are needed.** hindsight calls no LLM and no paid service, so there
